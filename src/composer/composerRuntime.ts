@@ -30,7 +30,7 @@ export interface ComposerRuntimeOptions {
   readonly forgetResumable:(uuid:string)=>Promise<void>;
   readonly files:Omit<ComposerFilesOptions,"isCurrent"|"resolveScope">;
   readonly onPromptAccepted?:(sessionId:string)=>void;
-  readonly onDraftImport?: (save: DraftImportSave, reason: DraftImportReason) => void;
+  readonly onDraftImport?: (save: DraftImportSave, reason: DraftImportReason, sessionId: string) => void;
   readonly onFailure?:(reason:"bridge"|"restore"|"storage"|"view")=>void;
 }
 interface NativeCaptureIntent {

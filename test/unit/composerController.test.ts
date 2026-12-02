@@ -14,7 +14,7 @@ async function harness(schedule?:ComposerControllerOptions["schedule"]) {
   const state=new ComposerMemento();const store=new ComposerStore(state);
   await store.saveDraft(composerSession());
   const contexts=new Map<string,ComposerSessionContext>([[target.sessionId,{...target,rootId:"root-one",rootPath:"I:/fixture",displayName:"Fixture",canSubmit:true}]]);
-  const traces: {save:string;reason:string}[]=[];const messages:ComposerHostMessage[]=[];const calls:SubmitRequest[]=[];const timers=new Set<()=>void>();
+  const traces: {save:string;reason:string;sessionId:string}[]=[];const messages:ComposerHostMessage[]=[];const calls:SubmitRequest[]=[];const timers=new Set<()=>void>();
   let send=(request:SubmitRequest):Promise<SubmitResult>=>Promise.resolve({status:"accepted",submissionId:request.submissionId,revision:request.draft.revision});
   let read=async():Promise<NativeComposerDraft|undefined>=>undefined;
   let clear=async(source:NativeComposerDraft,stillCurrent?:()=>boolean,report?:(reason:NativeDraftClearFailure)=>void):Promise<boolean>=>{void source;void stillCurrent;void report;return false;};
@@ -25,7 +25,7 @@ async function harness(schedule?:ComposerControllerOptions["schedule"]) {
   const controller=new ComposerController({store,adapter:{readDraft:async t=>{reads.push(t.sessionId);return read();},clearDraft:async(_t:ComposerTarget,source:NativeComposerDraft,stillCurrent?:()=>boolean,report?:(reason:NativeDraftClearFailure)=>void)=>{clears.push(source);return clear(source,stillCurrent,report);},listCommands:async()=>[],submit:r=>{calls.push(r);return send(r);},disposeSession:async()=>{}},
     resolveSession:sessionId=>contexts.get(sessionId),documentId:()=>documentId,emit:message=>messages.push(message),
     liveSessions:()=>[...contexts.values()],
-    onDraftImport: (save, reason) => traces.push({ save, reason }),
+    onDraftImport: (save, reason, sessionId) => traces.push({ save, reason, sessionId }),
     schedule:schedule ?? (callback=>{timers.add(callback);return {dispose:()=>{timers.delete(callback);}};}),
     validateRestore:async()=>restoreAllowed,launchRestore:async()=>{restoreCount++;contexts.set(restored.sessionId,restored);return restored;}});
   await controller.select(target.sessionId,generation);
@@ -196,7 +196,7 @@ describe("composer controller",()=>{
         return scenario === "success";
       });
       await h.controller.setVisible(true);
-      assert.deepEqual(h.traces, [expected]);
+      assert.deepEqual(h.traces, [{ ...expected, sessionId: target.sessionId }]);
       assert.equal(h.clears.length, scenario === "failed save" ? 0 : 1);
     });
   }
@@ -250,7 +250,9 @@ describe("composer controller",()=>{
       if(change==="typing")void h.controller.updateDraft(target,draft("newer editor",4));
       else{h.setRead(async()=>undefined);h.contexts.set(h.restored.sessionId,h.restored);await h.controller.select(h.restored.sessionId,nextGeneration);}
       held.release();await showing;await h.controller.flush();assert.equal(h.clears.length,0);
-      assert.deepEqual(h.traces.filter(trace => trace.save !== "not-attempted"), [{ save: "saved", reason: "editor-changed" }]);
+      assert.deepEqual(h.traces.filter(trace => trace.save !== "not-attempted"), [
+        { save: "saved", reason: "editor-changed", sessionId: target.sessionId }
+      ]);
     }
   });
 

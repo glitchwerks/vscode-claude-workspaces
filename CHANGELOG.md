@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Trace Claude Backspace overrides alongside the extension's default VS Code
+  shortcuts for opening Prompt Editor (#258).
+
+### Fixed
+
+- Clear the matching Claude draft after Prompt Editor saves it, even when
+  Backspace is remapped or the Claude keybindings file is unreadable (#258).
+
 ## [0.13.2] - 2026-11-26
 
 ### Added

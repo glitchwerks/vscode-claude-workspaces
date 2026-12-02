@@ -471,6 +471,12 @@ For a Prompt Editor draft that stays in Claude’s input, set the level to
 native input was kept or whether the clear was confirmed. For example,
 `save: "saved"` with `reason: "dialog-open"` means the draft was saved
 and a Claude dialog prevented clearing. This event contains no draft text.
+After a successful save, `composer-draft-shortcuts` reports any Claude
+Backspace overrides and the default VS Code bindings that this extension
+contributes for opening Prompt Editor or for Backspace. Both events include a
+session ID. To see which binding VS Code actually dispatches, turn on
+[Keyboard Shortcuts Troubleshooting](https://code.visualstudio.com/docs/configure/keybindings#troubleshooting-keyboard-shortcuts)
+and press the shortcut with the same pane focused.
 
 The channel never logs Claude prompts, responses, terminal traffic, environment
 values, or sensitive carrier arguments.

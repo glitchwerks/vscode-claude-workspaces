@@ -27,7 +27,7 @@ export interface ComposerControllerOptions {
   readonly validateRestore:(source:SavedComposerSession)=>Promise<boolean>;
   readonly launchRestore:(source:SavedComposerSession)=>Promise<ComposerSessionContext|undefined>;
   readonly onAccepted?:(request:SubmitRequest)=>void;
-  readonly onDraftImport?: (save: DraftImportSave, reason: DraftImportReason) => void;
+  readonly onDraftImport?: (save: DraftImportSave, reason: DraftImportReason, sessionId: string) => void;
 }
 interface Working {
   readonly target:ComposerTarget;
@@ -159,7 +159,7 @@ export class ComposerController implements vscode.Disposable {
     const original=current.session.draft,selectionEpoch=this.selectionEpoch,visibilityEpoch=this.visibilityEpoch;
     const unchanged=()=>this.options.documentId()===documentId && this.visible && this.selectionEpoch===selectionEpoch && this.visibilityEpoch===visibilityEpoch && this.current(target,true)!==undefined && this.options.resolveSession(target.sessionId)?.canSubmit===true;
     const trace = (save: DraftImportSave, reason: DraftImportReason): void => {
-      try { this.options.onDraftImport?.(save, reason); } catch { /* Diagnostics are best effort. */ }
+      try { this.options.onDraftImport?.(save, reason, target.sessionId); } catch { /* Diagnostics are best effort. */ }
     };
     const operation=(async()=>{
       const native=await this.options.adapter.readDraft!(target);
