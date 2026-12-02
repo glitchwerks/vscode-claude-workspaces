@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Uri } from "vscode";
 
 import { type EventLogLevel, type LogLevel, parseLogLevel, shouldLog } from "../../src/logging/logLevel";
@@ -21,16 +24,63 @@ class RecordingOutputChannel {
 const fixedNow = (): Date => new Date("2026-09-11T12:34:56.789Z");
 
 describe("OutputLogger", () => {
-  it("writes only draft save and retention codes at trace verbosity", () => {
+  it("writes the session ID, draft save result, and retention code at trace verbosity", () => {
     const channel = new RecordingOutputChannel();
     const logger = new OutputLogger(channel as never, { level: "debug", now: fixedNow });
-    logger.composerDraftImport("saved", "dialog-open");
+    logger.composerDraftImport("saved", "dialog-open", "session-1");
     assert.deepEqual(channel.lines, []);
     logger.setLevel("trace");
-    logger.composerDraftImport("saved", "dialog-open");
+    logger.composerDraftImport("saved", "dialog-open", "session-1");
     assert.deepEqual(channel.lines.map(line => JSON.parse(line)), [{
-      timestamp: fixedNow().toISOString(), level: "trace", event: "composer-draft-import", save: "saved", reason: "dialog-open"
+      timestamp: fixedNow().toISOString(), level: "trace", event: "composer-draft-import",
+      sessionId: "session-1", save: "saved", reason: "dialog-open"
     }]);
+  });
+  it("traces Claude Backspace bindings alongside the contributed VS Code mapping", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "composer-shortcut-trace-"));
+    try {
+      const config = join(cwd, "claude-config");
+      await mkdir(config);
+      await writeFile(join(config, "keybindings.json"), JSON.stringify({
+        bindings: [{
+          context: "Chat",
+          bindings: { Backspace: "chat:submit", "backspace X": null, "ctrl+p": "chat:other" }
+        }]
+      }));
+      const channel = new RecordingOutputChannel();
+      const logger = new OutputLogger(channel as never, { level: "debug", now: fixedNow });
+      const launch = { cwd, env: { CLAUDE_CONFIG_DIR: "claude-config" } };
+      const manifest = { contributes: { keybindings: [
+        { command: "claudeWorkspaces.composer.toggle", key: "ctrl+g", when: "claudeWorkspaces.viewFocused" },
+        { command: "claudeWorkspaces.composer.submit", key: "ctrl+enter" }
+      ] } };
+
+      await logger.composerDraftShortcuts("session-1", launch, manifest);
+      assert.equal(channel.lines.length, 0);
+      logger.setLevel("trace");
+      await logger.composerDraftShortcuts("session-1", launch, manifest);
+      assert.deepEqual(channel.lines.map(line => JSON.parse(line)), [{
+        timestamp: fixedNow().toISOString(),
+        level: "trace",
+        event: "composer-draft-shortcuts",
+        sessionId: "session-1",
+        claude: { status: "read", backspaceBindings: [
+          { context: "Chat", key: "Backspace", action: "chat:submit" },
+          { context: "Chat", key: "backspace X", action: null }
+        ] },
+        vscode: { extensionDefaults: [manifest.contributes.keybindings[0]] }
+      }]);
+      await writeFile(join(config, "keybindings.json"), "private invalid JSON");
+      await logger.composerDraftShortcuts("session-1", launch, manifest);
+      const invalid = JSON.parse(channel.lines[1]!);
+      assert.deepEqual(invalid.claude, { status: "invalid", backspaceBindings: [] });
+      assert.equal(channel.lines[1]!.includes("private invalid JSON"), false);
+      await rm(join(config, "keybindings.json"));
+      await logger.composerDraftShortcuts("session-1", launch, manifest);
+      assert.deepEqual(JSON.parse(channel.lines[2]!).claude, { status: "missing", backspaceBindings: [] });
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
   it("writes explicit terminal capture while normal logging is off and contains channel failure", () => {
     const channel = new RecordingOutputChannel();

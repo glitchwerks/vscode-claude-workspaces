@@ -141,13 +141,41 @@ describe("native composer module", () => {
       assert.deepEqual(result,{text:"source",cursor:6});assert.equal(edited,false);
     } finally {Date.now=now;}
   });
-  it("refuses remapped Backspace keys and chord prefixes before preparing native deletion",async()=>{
-    for(const key of ["backspace","Backspace","backspace x"]){
-      const h=await nativeHarness();h.controls.text="source";h.files.set("I:/fixture-home/.claude/keybindings.json",JSON.stringify({bindings:[{context:"Chat",bindings:{[key]:"chat:submit"}}]}));
-      const reply=await h.poll({...base,operation:"clearDraft",nativeDraft:{text:"source",cursor:6}});
-      assert.equal(reply?.kind,"draftCleared");assert.equal(reply?.cleared,false);assert.equal(h.controls.fills,0);
-    }
-  });
+  for (const scenario of ["remapped Backspace", "unreadable keybindings"] as const) {
+    it(`clears a matching native draft with ${scenario}`, async () => {
+      const h = await nativeHarness();
+      const nativeDraft = { text: "source", cursor: 6 };
+      const keybindings = "I:/fixture-home/.claude/keybindings.json";
+      h.controls.text = nativeDraft.text;
+      h.files.set(keybindings, JSON.stringify({
+        bindings: [{ context: "Chat", bindings: { Backspace: "chat:submit", "backspace x": null } }]
+      }));
+      if (scenario === "unreadable keybindings") {
+        const read = h.api.fs.read;
+        h.api.fs.read = async file => {
+          if (file === keybindings) throw new Error("Keybindings access refused");
+          return read(file);
+        };
+      }
+      const reply = await h.poll({ ...base, operation: "clearDraft", nativeDraft });
+      assert.equal(reply?.kind, "prepared");
+      assert.equal(reply?.queueBinding, "clear-paste");
+      const handler = h.handlers.get("prompt.edit");
+      assert.ok(handler);
+      const edit = {
+        origin: { kind: "composer" }, ...nativeDraft, start: 6, end: 6, inputText: `CWC_CLEAR_${id}`
+      };
+      const result = await handler(h.api, edit, async value => {
+        const { start, end, inputText } = value as typeof edit;
+        assert.deepEqual({ start, end, inputText }, { start: 0, end: 6, inputText: "" });
+        return { text: "", cursor: 0 };
+      });
+      assert.deepEqual(result, { text: "", cursor: 0 });
+      h.controls.text = "";
+      await h.settleMove();
+      assert.equal(h.response().cleared, true);
+    });
+  }
   it("does not apply a clear whose native identity check completes after expiry",async()=>{
     const h=await nativeHarness();h.controls.text="source";await h.poll({...base,operation:"clearDraft",nativeDraft:{text:"source",cursor:6}});
     let release!:(value:string)=>void;h.api.session.id=()=>new Promise<string>(resolve=>{release=resolve;});let edited=false;

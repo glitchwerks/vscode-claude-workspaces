@@ -1,6 +1,7 @@
 import type * as vscode from "vscode";
 
 import { type EventLogLevel, type LogLevel, shouldLog } from "./logLevel";
+import { composerShortcutDefaults, readClaudeBackspaceBindings } from "./composerShortcutTrace";
 import type { DraftImportReason, DraftImportSave } from "../composer/composerTypes";
 import type { LaunchSpec } from "../launch/launchPlanner";
 import type { SessionLifecycleLogger } from "../sessions/sessionTypes";
@@ -82,8 +83,18 @@ export class OutputLogger implements vscode.Disposable, SessionLifecycleLogger {
     this.write("trace", "resume-requested", () => sessionId === undefined ? {} : { sessionId });
   }
 
-  composerDraftImport(save: DraftImportSave, reason: DraftImportReason): void {
-    this.write("trace", "composer-draft-import", () => ({ save, reason }));
+  composerDraftImport(save: DraftImportSave, reason: DraftImportReason, sessionId: string): void {
+    this.write("trace", "composer-draft-import", () => ({ sessionId, save, reason }));
+  }
+
+  async composerDraftShortcuts(sessionId: string, launch: Pick<LaunchSpec, "cwd" | "env">, manifest: unknown): Promise<void> {
+    if (!shouldLog(this.level, "trace")) return;
+    const claude = await readClaudeBackspaceBindings(launch);
+    this.write("trace", "composer-draft-shortcuts", () => ({
+      sessionId,
+      claude,
+      vscode: { extensionDefaults: composerShortcutDefaults(manifest) }
+    }));
   }
 
   panelFailure(reason: PanelFailureReason): void {

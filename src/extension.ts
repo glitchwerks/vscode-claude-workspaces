@@ -499,7 +499,14 @@ export async function activateWithDependencies(
   const composerRuntime:ComposerRuntime=new ComposerRuntime({store:composerStore,adapter:composerAdapter,sessions:manager,
     documentId:()=>sidebarProvider?.composerDocumentId,emit:message=>sidebarProvider?.postComposer(message),
     getCapabilities:executable=>claudeCapabilities.get(executable),expectsReporter:id=>controller.expectsCompletionReporter(id),
-    onDraftImport: (save, reason) => logger.composerDraftImport(save, reason),
+    onDraftImport: (save, reason, sessionId) => {
+      logger.composerDraftImport(save, reason, sessionId);
+      if (save !== "saved") return;
+      const launch = manager.getLaunchSpec(sessionId);
+      if (launch !== undefined) {
+        void logger.composerDraftShortcuts(sessionId, launch, context.extension?.packageJSON).catch(() => undefined);
+      }
+    },
     setFocusContext:async(focused,pickerFocused,viewFocused)=>{
       if(!viewFocused)await commands.executeCommand("setContext","claudeWorkspaces.viewFocused",false);
       await commands.executeCommand("setContext","claudeWorkspaces.composerFocused",focused);
