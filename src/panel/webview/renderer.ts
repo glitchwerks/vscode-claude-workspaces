@@ -1,12 +1,11 @@
 import { CompanionView } from "./companion/view";
 import { SavedReplyView } from "./companion/savedReplyView";
 import { savedReplySessionIdentity } from "../protocol";
-import type { HostMessage, TerminalFontMetrics, WebviewMessage } from "../protocol";
+import type { HostMessage, ResumableSessionView, TerminalFontMetrics, WebviewMessage } from "../protocol";
 import type { ManagedSessionSnapshot, SessionId } from "../../sessions/sessionTypes";
 import type { RecoveryCursor, RecoveryDraftRow } from "../../composer/composerTypes";
 import type { ComposerHostMessage } from "../composerProtocol";
 import type { ComposerView, ComposerViewOptions } from "./composer/view";
-import type { ResumableSessionSnapshot } from "../../sessions/resumableSessionStore";
 import { filterResumableSessions } from "./resumeSessions";
 import { createWebviewTerminalDiagnostics } from "../../diagnostics/webviewTerminalDiagnostics";
 
@@ -115,7 +114,7 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
   const recoveryRows=new Map<string,RecoveryDraftRow>();
   let recoveryStaging=new Map<string,RecoveryDraftRow>();
   let eligibleResumeIds=new Set<string>();
-  let resumableSessions: readonly ResumableSessionSnapshot[] = [];
+  let resumableSessions: readonly ResumableSessionView[] = [];
   let focusProbeTimer: ReturnType<typeof setTimeout> | undefined;
   const monotonicNow = dependencies.monotonicNow ?? (() => performance.now());
   const diagnostics = createWebviewTerminalDiagnostics({ documentId: dependencies.documentId, now: monotonicNow,
@@ -832,17 +831,21 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
       return;
     }
     const forget=target.closest<HTMLButtonElement>("button[data-forget-draft]");
-    if(forget!==null){dependencies.postMessage({type:"forgetSession",claudeSessionId:forget.dataset.forgetDraft!});return;}
+    if(forget!==null){dependencies.postMessage({type:"forgetDraft",claudeSessionId:forget.dataset.forgetDraft!});return;}
     const forgetSessionId = target.closest<HTMLElement>("[data-forget-session-id]")?.dataset.forgetSessionId;
     if (forgetSessionId !== undefined) {
       dependencies.postMessage({ type: "forgetSession", claudeSessionId: forgetSessionId });
       return;
     }
-    const claudeSessionId = target.closest<HTMLElement>("button[data-resume-session-id]")
-      ?.dataset.resumeSessionId;
+    const resumeButton = target.closest<HTMLButtonElement>("button[data-resume-session-id]");
+    const claudeSessionId = resumeButton?.dataset.resumeSessionId;
     if (claudeSessionId !== undefined) {
-      setSessionPopup(undefined, true);
-      dependencies.postMessage({ type: "resumeSession", claudeSessionId });
+      if (resumeButton?.dataset.forgetOnly === "true") {
+        dependencies.postMessage({ type: "forgetSession", claudeSessionId });
+      } else {
+        setSessionPopup(undefined, true);
+        dependencies.postMessage({ type: "resumeSession", claudeSessionId });
+      }
       return;
     }
     const sessionId = target.closest<HTMLElement>(".session-tab[data-session-id]")?.dataset.sessionId;
@@ -1112,9 +1115,9 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
   };
 
   /** Hydrates resume records and the eligibility filter from the same host snapshot. */
-  function renderResumableSessions(nextSessions: readonly ResumableSessionSnapshot[]): void {
+  function renderResumableSessions(nextSessions: readonly ResumableSessionView[]): void {
     resumableSessions = nextSessions;
-    eligibleResumeIds = new Set(nextSessions.map(session => session.claudeSessionId));
+    eligibleResumeIds = new Set(nextSessions.filter(session => !session.forgetOnly).map(session => session.claudeSessionId));
     renderRecovery();
     renderResumeRows();
     synchronizeResumableAgeInterval(nextSessions.length > 0);
@@ -1142,17 +1145,26 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
       button.className = "resume-session";
       button.dataset.resumeSessionId = session.claudeSessionId;
       const exactLaunchTime = formatExactLaunchTime(session.lastLaunchedAt);
-      button.setAttribute("aria-label", `Resume ${session.displayName} from ${session.rootPath}. Last opened ${exactLaunchTime}.`);
+      const forgetAction = session.forgetPending || session.forgetOnly;
+      const verb = session.forgetPending ? "Finish forgetting" : session.forgetOnly ? "Forget" : "Resume";
+      if (forgetAction) {
+        button.dataset.forgetOnly = "true";
+      }
+      button.setAttribute("aria-label", `${verb} ${session.displayName} from ${session.rootPath}. Last opened ${exactLaunchTime}.`);
       button.title = `${session.displayName}\n${session.rootPath}\nLast opened ${exactLaunchTime}`;
 
       const name = dependencies.document.createElement("span");
       name.className = "resume-session-name";
       name.textContent = session.displayName;
-      const age = dependencies.document.createElement("time");
-      age.className = "resume-session-time";
-      age.dateTime = session.lastLaunchedAt;
-      age.textContent = `Last opened ${formatRelativeLaunchAge(session.lastLaunchedAt, now())}`;
-      age.title = `Last opened ${exactLaunchTime}`;
+      const status = dependencies.document.createElement(forgetAction ? "span" : "time");
+      status.className = "resume-session-time";
+      if ("dateTime" in status) {
+        status.dateTime = session.lastLaunchedAt;
+        status.textContent = `Last opened ${formatRelativeLaunchAge(session.lastLaunchedAt, now())}`;
+        status.title = `Last opened ${exactLaunchTime}`;
+      } else {
+        status.textContent = session.forgetPending ? "Finish forgetting" : "Transcript in another Claude profile";
+      }
       const root = dependencies.document.createElement("span");
       root.className = "resume-session-root";
       root.append(`${session.rootLabel} · `);
@@ -1160,7 +1172,7 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
       path.className = "resume-session-path";
       path.textContent = session.rootPath;
       root.append(path);
-      button.append(name, age, root);
+      button.append(name, status, root);
 
       const forget = dependencies.document.createElement("button");
       forget.type = "button";
@@ -1228,7 +1240,7 @@ ${row.claudeSessionId}${row.storageStatus==="error"?"\nNot saved to disk; availa
   }
 
   function refreshResumableLaunchAges(): void {
-    for (const time of resumeList.querySelectorAll<HTMLTimeElement>(".resume-session-time")) {
+    for (const time of resumeList.querySelectorAll<HTMLTimeElement>("time.resume-session-time")) {
       time.textContent = `Last opened ${formatRelativeLaunchAge(time.dateTime, now())}`;
     }
   }

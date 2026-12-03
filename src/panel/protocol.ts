@@ -15,6 +15,10 @@ import {
 
 const MAX_TERMINAL_DIMENSION = 1000;
 
+export type ResumableSessionView = Omit<ResumableSessionSnapshot, "transcriptConfigDirectory"> & {
+  readonly forgetOnly?: true;
+};
+
 
 /** Payload-free focus observations from the embedded terminal document. */
 export interface TerminalFocusResult {
@@ -69,6 +73,7 @@ export type WebviewMessage =
   | { readonly type: "newInFolder" }
   | { readonly type: "resumeSession"; readonly claudeSessionId: string }
   | { readonly type: "forgetSession"; readonly claudeSessionId: string }
+  | { readonly type: "forgetDraft"; readonly claudeSessionId: string }
   | { readonly type: "closeSession"; readonly sessionId: SessionId }
   | { readonly type: "restartFresh"; readonly sessionId: SessionId }
   | { readonly type: "previousSession" }
@@ -92,11 +97,11 @@ export type HostMessage =
   | {
       readonly type: "hydrate";
       readonly sessions: readonly ManagedSessionSnapshot[];
-      readonly resumableSessions: readonly ResumableSessionSnapshot[];
+      readonly resumableSessions: readonly ResumableSessionView[];
       readonly activeSessionId: SessionId | undefined;
       readonly terminalFont: TerminalFontMetrics;
     }
-  | { readonly type: "resumableSessionsChanged"; readonly sessions: readonly ResumableSessionSnapshot[] }
+  | { readonly type: "resumableSessionsChanged"; readonly sessions: readonly ResumableSessionView[] }
   | { readonly type: "sessionAdded"; readonly session: ManagedSessionSnapshot }
   | { readonly type: "sessionUpdated"; readonly session: ManagedSessionSnapshot }
   | { readonly type: "sessionRemoved"; readonly sessionId: SessionId }
@@ -186,6 +191,7 @@ export function decodeWebviewMessage(value: unknown): DecodeResult<WebviewMessag
         : rejected("Message contains unsupported fields.");
     case "resumeSession":
     case "forgetSession":
+    case "forgetDraft":
       return hasExactKeys(value, ["type", "claudeSessionId"]) && isCanonicalUuid(value.claudeSessionId)
         ? accepted({ type: value.type, claudeSessionId: value.claudeSessionId })
         : rejected("Saved-session actions require only a canonical Claude session UUID.");
@@ -340,11 +346,11 @@ function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): 
 function hasExactKeysWithOptional(
   value: Record<string, unknown>,
   requiredKeys: readonly string[],
-  optionalKey: string
+  ...optionalKeys: string[]
 ): boolean {
   const actualKeys = Object.keys(value);
   return requiredKeys.every((key) => Object.hasOwn(value, key)) &&
-    actualKeys.every((key) => key === optionalKey || requiredKeys.includes(key));
+    actualKeys.every((key) => optionalKeys.includes(key) || requiredKeys.includes(key));
 }
 
 /** Accepts non-empty string session identifiers. */
@@ -443,17 +449,19 @@ function isSession(value: unknown): value is ManagedSessionSnapshot {
 }
 
 /** Validates complete resumable records identically for hydration and incremental updates. */
-function isResumableSession(value: unknown): value is ResumableSessionSnapshot {
-  return isRecord(value) && hasExactKeys(value, [
+function isResumableSession(value: unknown): value is ResumableSessionView {
+  return isRecord(value) && hasExactKeysWithOptional(value, [
     "claudeSessionId", "displayName", "rootId", "rootLabel", "rootPath", "createdAt", "lastLaunchedAt"
-  ]) && isCanonicalUuid(value.claudeSessionId) &&
+  ], "forgetPending", "forgetOnly") && (value.forgetPending === undefined || value.forgetPending === true) &&
+    (value.forgetOnly === undefined || value.forgetOnly === true) &&
+    isCanonicalUuid(value.claudeSessionId) &&
     [value.displayName, value.rootId, value.rootLabel, value.rootPath].every(
       (field) => typeof field === "string" && field.trim().length > 0
     ) && [value.createdAt, value.lastLaunchedAt].every(isCalendarValidRfc3339Timestamp);
 }
 
 /** Rejects sparse records and repeated identities before presentation consumes the array. */
-function isResumableSessions(value: unknown): value is readonly ResumableSessionSnapshot[] {
+function isResumableSessions(value: unknown): value is readonly ResumableSessionView[] {
   return isArrayOf(value, isResumableSession) &&
     new Set(value.map((session) => session.claudeSessionId)).size === value.length;
 }

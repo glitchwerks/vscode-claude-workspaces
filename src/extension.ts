@@ -68,7 +68,8 @@ import { WorkspaceModel } from "./workspace/workspaceModel";
 import { SessionManager } from "./sessions/sessionManager";
 import type { ManagedSessionSnapshot } from "./sessions/sessionTypes";
 import { ResumableSessionStore } from "./sessions/resumableSessionStore";
-import { checkConversationEligibility } from "./sessions/conversationEligibility";
+import { checkConversationEligibility, claudeConfigDirectory } from "./sessions/conversationEligibility";
+import { deleteSessionTranscript, resolveClaudeTranscriptDirectory } from "./sessions/sessionTranscript";
 
 let activeCompanionRuntime: CompanionRuntime | undefined;
 let activeStopReplyCapture: StopReplyCapture | undefined;
@@ -173,6 +174,7 @@ export interface ExtensionRuntimeApi extends ClaudeWorkspacesApi {
 /** Presentation boundary for launch feedback. */
 export interface ExtensionNotificationsApi {
   showWarningMessage(message: string, ...items: string[]): PromiseLike<string | undefined>;
+  showModalWarningMessage?(message: string, detail: string, action: string): PromiseLike<string | undefined>;
   showErrorMessage(message: string, ...items: string[]): PromiseLike<string | undefined>;
 }
 
@@ -465,6 +467,16 @@ export async function activateWithDependencies(
   const controller = new LaunchController({
     store,
     forgetComposerState:uuid=>composerRuntime.controller.forget(uuid),
+    confirmForgetSession: async (session) => {
+      const message = `Forget “${session.displayName}” and permanently delete its local Claude transcript?`;
+      const detail = `Session ${session.claudeSessionId}. Close this session in any other window or terminal first.`;
+      const action = "Forget and Delete";
+      const choice = await (notifications.showModalWarningMessage?.(message, detail, action) ??
+        notifications.showWarningMessage(`${message} ${detail}`, action));
+      return choice === action;
+    },
+    deleteTranscript: deleteSessionTranscript,
+    resolveTranscriptDirectory: resolveClaudeTranscriptDirectory,
     now,
     createClaudeSessionId: dependencies.createClaudeSessionId ?? (() => randomUUID()),
     claudeCapabilities,
@@ -858,6 +870,8 @@ function createSessionPanelProvider(
     sessions: manager,
     resumableSessions: store,
     checkConversationEligibility,
+    checkAlternateTranscript: async (id, directory) => directory === claudeConfigDirectory()
+      ? "absent" : await checkConversationEligibility(id, directory),
     terminalFont,
     onDidChangeVisibility,
     reportTerminalFocus: (result) => logger.attentionTerminalFocus(
@@ -877,6 +891,7 @@ function createSessionPanelProvider(
       newInFolder: () => controller.newInFolder(),
       resumeSession: (id) => controller.resumeSession(id),
       forgetSession: (id) => composerRuntime.forget(id),
+      forgetDraft: (id) => composerRuntime.forgetDraft(id),
       closeSession: (id) => manager.close(id),
       restartFresh: (id) => controller.restartFresh(id),
       previousSession: () => manager.activatePrevious(),
@@ -1001,6 +1016,9 @@ function toQuickPickItem(root: WorkspaceSetupRoot): SetupQuickPickItem {
 function createNotificationsApi(): ExtensionNotificationsApi {
   return {
     showWarningMessage: (message, ...items) => vscode.window.showWarningMessage(message, ...items),
+    showModalWarningMessage: (message, detail, action) => vscode.window.showWarningMessage(
+      message, { modal: true, detail }, action
+    ),
     showErrorMessage: (message, ...items) => vscode.window.showErrorMessage(message, ...items)
   };
 }

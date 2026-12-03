@@ -73,7 +73,7 @@ export class OutputLogger implements vscode.Disposable, SessionLifecycleLogger {
   }
 
   resumeRejected(
-    reason: "unknown-session" | "already-live" | "root-unavailable" | "unsupported" | "process-failed",
+    reason: "unknown-session" | "forget-pending" | "already-live" | "root-unavailable" | "unsupported" | "process-failed",
     sessionId?: string
   ): void {
     this.write("debug", "resume-rejected", () => ({ reason, ...(sessionId === undefined ? {} : { sessionId }) }));

@@ -17,6 +17,7 @@ import {
   decodeWebviewMessage,
   savedReplySessionIdentity,
   type HostMessage,
+  type ResumableSessionView,
   type TerminalFontMetrics,
   type TerminalFocusResult,
   type WebviewMessage
@@ -61,6 +62,9 @@ export interface SessionPanelResumableSource {
   readonly onDidChangeSessions: vscode.Event<readonly ResumableSessionSnapshot[]>;
 }
 
+type VisibleSavedSession = ResumableSessionSnapshot & Pick<ResumableSessionView, "forgetOnly">;
+type ConversationCheckResult = "present" | "absent" | "unknown";
+
 /** Validated intents the panel may request without process-level access. */
 export interface SessionPanelActions {
   input(
@@ -75,6 +79,7 @@ export interface SessionPanelActions {
   newInFolder(): void | PromiseLike<void>;
   resumeSession(claudeSessionId: string): void | PromiseLike<void>;
   forgetSession(claudeSessionId: string): void | PromiseLike<void>;
+  forgetDraft?(claudeSessionId: string): void | PromiseLike<void>;
   closeSession(sessionId: SessionId): void | PromiseLike<void>;
   restartFresh(sessionId: SessionId): void | PromiseLike<void>;
   previousSession(): void | PromiseLike<void>;
@@ -97,7 +102,8 @@ export interface SessionPanelProviderDependencies {
   };
   readonly terminalDiagnostics?: TerminalDiagnosticCapture;
   readonly diagnosticNow?: () => number;
-  readonly checkConversationEligibility?: (sessionId: string) => PromiseLike<"present" | "absent" | "unknown">;
+  readonly checkConversationEligibility?: (sessionId: string) => PromiseLike<ConversationCheckResult>;
+  readonly checkAlternateTranscript?: (sessionId: string, configDirectory: string) => PromiseLike<ConversationCheckResult>;
   readonly extensionUri: vscode.Uri;
   readonly sessions: SessionPanelSessionSource;
   readonly resumableSessions: SessionPanelResumableSource;
@@ -123,7 +129,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   private messageSubscription: vscode.Disposable | undefined;
   private visible: boolean | undefined;
   private sessions = new Map<SessionId, ManagedSessionSnapshot>();
-  private resumableSessions: readonly ResumableSessionSnapshot[] = [];
+  private resumableSessions: readonly ResumableSessionView[] = [];
   private readonly recentOutput = new Map<SessionId, string>();
   private readonly discardingOutputLine = new Set<SessionId>();
   private activeSessionId: SessionId | undefined;
@@ -556,6 +562,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
         return () => this.dependencies.actions.resumeSession(message.claudeSessionId);
       case "forgetSession":
         return () => this.dependencies.actions.forgetSession(message.claudeSessionId);
+      case "forgetDraft":
+        return () => this.dependencies.actions.forgetDraft?.(message.claudeSessionId);
       case "closeSession":
         return () => this.dependencies.actions.closeSession(message.sessionId);
       case "restartFresh":
@@ -876,8 +884,14 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     }
     // Newly discovered candidates stay hidden until checked. Already checked rows remain
     // stable during refresh, while forgotten and live records disappear immediately.
-    const retained = new Set(this.resumableSessions.map((session) => session.claudeSessionId));
-    this.publishResumableSessions(next.filter((session) => retained.has(session.claudeSessionId)));
+    const retained = new Map(this.resumableSessions.map((session) => [session.claudeSessionId, session]));
+    this.publishResumableSessions(next.flatMap((session): VisibleSavedSession[] => {
+      const previous = retained.get(session.claudeSessionId);
+      if (session.forgetPending || previous !== undefined) {
+        return previous?.forgetOnly && !session.forgetPending ? [{ ...session, forgetOnly: true }] : [session];
+      }
+      return [];
+    }));
     if (this.view === undefined) {
       return;
     }
@@ -901,20 +915,28 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     generation: number,
     check: NonNullable<SessionPanelProviderDependencies["checkConversationEligibility"]>
   ): Promise<void> {
-    const eligible: ResumableSessionSnapshot[] = [];
+    const eligible: VisibleSavedSession[] = [];
+    const checkAlternate = this.dependencies.checkAlternateTranscript;
     for (const session of candidates) {
-      let result: "present" | "absent" | "unknown";
-      try {
-        result = await check(session.claudeSessionId);
-      } catch {
-        // Do not log thrown filesystem/parser errors: they could contain transcript text.
-        result = "unknown";
+      if (session.forgetPending) {
+        eligible.push(session);
+        continue;
       }
+      const result = await checkEligibility(() => check(session.claudeSessionId));
       if (generation !== this.eligibilityGeneration) {
         return;
       }
       if (result !== "absent") {
         eligible.push(session);
+      } else if (checkAlternate !== undefined && typeof session.transcriptConfigDirectory === "string") {
+        const directory = session.transcriptConfigDirectory;
+        const alternate = await checkEligibility(() => checkAlternate(session.claudeSessionId, directory));
+        if (generation !== this.eligibilityGeneration) {
+          return;
+        }
+        if (alternate !== "absent") {
+          eligible.push({ ...session, forgetOnly: true });
+        }
       }
     }
     if (generation === this.eligibilityGeneration) {
@@ -932,18 +954,29 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   }
 
   /** Publishes changed eligible metadata only, leaving the persistence store untouched. */
-  private publishResumableSessions(next: readonly ResumableSessionSnapshot[]): void {
+  private publishResumableSessions(next: readonly VisibleSavedSession[]): void {
     if (next.length === this.resumableSessions.length && next.every((session, index) => {
       const previous = this.resumableSessions[index]!;
       return session.claudeSessionId === previous.claudeSessionId &&
         session.displayName === previous.displayName && session.rootId === previous.rootId &&
         session.rootLabel === previous.rootLabel && session.rootPath === previous.rootPath &&
-        session.createdAt === previous.createdAt && session.lastLaunchedAt === previous.lastLaunchedAt;
+        session.createdAt === previous.createdAt && session.lastLaunchedAt === previous.lastLaunchedAt &&
+        session.forgetPending === previous.forgetPending && session.forgetOnly === previous.forgetOnly;
     })) {
       return;
     }
-    this.resumableSessions = next;
-    this.post({ type: "resumableSessionsChanged", sessions: next });
+    this.resumableSessions = next.map((session) => ({
+      claudeSessionId: session.claudeSessionId,
+      displayName: session.displayName,
+      rootId: session.rootId,
+      rootLabel: session.rootLabel,
+      rootPath: session.rootPath,
+      createdAt: session.createdAt,
+      lastLaunchedAt: session.lastLaunchedAt,
+      ...(session.forgetPending ? { forgetPending: session.forgetPending } : {}),
+      ...(session.forgetOnly ? { forgetOnly: session.forgetOnly } : {})
+    }));
+    this.post({ type: "resumableSessionsChanged", sessions: this.resumableSessions });
     this.invalidateRecovery();
   }
 
@@ -996,7 +1029,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       catch{this.invalidateRecovery();return;}
       if(cursor===undefined){this.recoveryCursors.clear();this.recoveryStoreRevision=page.revision;}
       const live=new Set([...this.sessions.values()].map(session=>session.claudeSessionId));
-      const eligible=new Set(this.resumableSessions.map(session=>session.claudeSessionId));
+      const eligible=new Set(this.resumableSessions.filter(session=>!session.forgetOnly).map(session=>session.claudeSessionId));
       const rows=page.rows.filter(row=>!live.has(row.claudeSessionId));
       const nextCursor:RecoveryCursor|undefined=page.nextCursor===undefined?undefined:{...page.nextCursor,revision:this.recoveryRevision};
       if(nextCursor!==undefined)this.recoveryCursors.add(nextCursor.afterUuid);
@@ -1039,6 +1072,15 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   /** Writes rejected protocol and action failures to the supplied host logger. */
   private log(reason: PanelFailureReason): void {
     this.dependencies.log?.(reason);
+  }
+}
+
+/** Filesystem and parser errors must not hide a saved entry or enter logs. */
+async function checkEligibility(check: () => PromiseLike<ConversationCheckResult>): Promise<ConversationCheckResult> {
+  try {
+    return await check();
+  } catch {
+    return "unknown";
   }
 }
 

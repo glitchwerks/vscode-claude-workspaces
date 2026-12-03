@@ -82,9 +82,15 @@ Each row displays the full Claude UUID beneath its name, wrapping within the sid
 
 ## Direct per-session forgetting (0.3.0)
 
-A saved entry in **Resume sessions** exposes **Forget Session** through its mouse or keyboard context menu (`Shift+F10` or the Menu key). The action removes only the selected workspace-local metadata record and updates the resume list without first attempting a resume. It does not delete Claude transcripts, terminate processes, or perform bulk cleanup (#73; broader cleanup remains in #68).
+In 0.3.0, a saved entry in **Resume sessions** exposed **Forget Session** through its mouse or keyboard context menu (`Shift+F10` or the Menu key). The action removed the selected workspace-local metadata record and updated the resume list without first attempting a resume. Claude transcripts were kept on disk (#73; broader cleanup in #68).
 
 The host validates the UUID and rejects targets that are stale, unknown, or already represented by a live managed session. Storage failures must be surfaced without silently discarding the record. Menu dismissal preserves the record and restores predictable keyboard focus; successful removal moves focus to the next entry, the previous entry when removing the last entry, or the New Session action when no entries remain (#73).
+
+## Confirmed per-session transcript deletion
+
+**Forget Session** from the resume menu or a failed-resume notification asks for explicit confirmation before deleting the selected inactive session's local Claude transcript. The extension looks for that saved UUID in the Claude data directory captured at launch. Legacy records use the current Claude configuration resolved from the saved launch directory. The host refuses unsafe or ambiguous matches and treats an already missing transcript as complete. Concurrent resume and forget operations for the same UUID are rejected. (#274; #77)
+
+The workspace records pending deletion before the filesystem operation. The host deletes the transcript, clears composer data, then removes the saved record. When filesystem or workspace cleanup fails, the saved row offers **Finish forgetting** after reload. A retry checks the same data directory and can finish after the transcript has already been removed. (#274)
 
 The existing failure-notification Forget action remains available (#27; #73).
 

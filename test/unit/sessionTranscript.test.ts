@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { link, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { canonicalTranscriptDirectory, deleteSessionTranscript, resolveTranscriptPath } from "../../src/sessions/sessionTranscript";
+
+describe("session transcript deletion", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  let directory: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), "claude-forget-"));
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function fixture(project: string, name = `${id}.jsonl`): Promise<string> {
+    const parent = path.join(directory, "projects", project);
+    await mkdir(parent, { recursive: true });
+    const file = path.join(parent, name);
+    await writeFile(file, "transcript fixture");
+    return file;
+  }
+
+  it("removes the single matching transcript even when it has moved projects", async () => {
+    const file = await fixture("relocated-project");
+    const unrelated = await fixture("original-project", "22222222-2222-4222-8222-222222222222.jsonl");
+    const nested = await fixture("relocated-project/subagents");
+
+    await deleteSessionTranscript(id, directory);
+
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+    assert.equal(await readFile(unrelated, "utf8"), "transcript fixture");
+    assert.equal(await readFile(nested, "utf8"), "transcript fixture");
+    await deleteSessionTranscript(id, directory);
+  });
+
+  it("leaves both matching files intact when two projects contain the same UUID", async () => {
+    const first = await fixture("first");
+    const second = await fixture("second");
+
+    await assert.rejects(deleteSessionTranscript(id, directory));
+
+    assert.equal(await readFile(first, "utf8"), "transcript fixture");
+    assert.equal(await readFile(second, "utf8"), "transcript fixture");
+  });
+
+  it("refuses a matching file inside a linked project", async () => {
+    const target = path.join(directory, "elsewhere");
+    const transcript = path.join(target, `${id}.jsonl`);
+    await mkdir(target);
+    await writeFile(transcript, "external fixture");
+    await mkdir(path.join(directory, "projects"));
+    await symlink(target, path.join(directory, "projects", "linked"), "junction");
+
+    await assert.rejects(deleteSessionTranscript(id, directory));
+
+    assert.equal(await readFile(transcript, "utf8"), "external fixture");
+  });
+
+  it("refuses linked transcript files and invalid session or config paths", async () => {
+    const unrelated = await fixture("project", "unrelated.jsonl");
+    const alias = path.join(path.dirname(unrelated), `${id}.jsonl`);
+    await link(unrelated, alias);
+
+    await assert.rejects(deleteSessionTranscript(id, directory));
+    await assert.rejects(deleteSessionTranscript(id, "relative-config"));
+    await assert.rejects(deleteSessionTranscript("../unrelated", directory));
+
+    assert.equal(await readFile(unrelated, "utf8"), "transcript fixture");
+    assert.equal(await readFile(alias, "utf8"), "transcript fixture");
+  });
+
+  if (process.platform === "win32") {
+    it("retains the transcript when it cannot reserve the Windows project directory", async () => {
+      const file = await fixture("project");
+      // UV_FS_O_EXLOCK requests a handle without Windows delete sharing.
+      const lock = await open(path.dirname(file), 0x10000000);
+      try {
+        await assert.rejects(deleteSessionTranscript(id, directory));
+        assert.equal(await readFile(file, "utf8"), "transcript fixture");
+      } finally {
+        await lock.close();
+      }
+
+      await deleteSessionTranscript(id, directory);
+      await assert.rejects(readFile(file), { code: "ENOENT" });
+    });
+  }
+
+  it("binds a config alias to the directory it originally identified", async () => {
+    const replacement = path.join(directory, "replacement");
+    const original = path.join(directory, "original");
+    const alias = path.join(directory, "alias");
+    await mkdir(original);
+    await mkdir(replacement);
+    await symlink(original, alias, "junction");
+    const pinned = await canonicalTranscriptDirectory(alias);
+    assert.equal(pinned, await canonicalTranscriptDirectory(original));
+    await rm(alias);
+    await symlink(replacement, alias, "junction");
+    const replacementProject = path.join(replacement, "projects", "project");
+    await mkdir(replacementProject, { recursive: true });
+    const other = path.join(replacementProject, `${id}.jsonl`);
+    await writeFile(other, "replacement fixture");
+
+    await deleteSessionTranscript(id, pinned);
+    await assert.rejects(deleteSessionTranscript(id, alias));
+    assert.equal(await readFile(other, "utf8"), "replacement fixture");
+  });
+
+  it("uses the launch drive for drive-rooted Windows overrides", () => {
+    assert.equal(resolveTranscriptPath("D:/projects/alpha", "/claude", path.win32), "D:\\claude");
+    assert.equal(resolveTranscriptPath("D:/projects/alpha", "claude", path.win32), "D:\\projects\\alpha\\claude");
+    assert.equal(resolveTranscriptPath("D:/projects/alpha", "C:claude", path.win32), undefined);
+    assert.equal(resolveTranscriptPath("relative", "/claude", path.win32), undefined);
+  });
+});

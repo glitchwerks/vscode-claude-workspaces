@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import type { Uri, WorkspaceFolder } from "vscode";
 
 import { LaunchController } from "../../src/launch/launchController";
@@ -52,6 +53,8 @@ function harness(
   const ptys = new FakeManagedPtyFactory();
   const errors: Array<{ message: string; actions: string[] }> = [];
   const warnings: string[] = [];
+  const forgetPrompts: ResumableSessionSnapshot[] = [];
+  const transcriptDeletes: Array<{ uuid: string; directory: string }> = [];
   const executedCommands: Array<{ command: string; args: unknown[] }> = [];
   const controls = {
     workspace: workspace(), imports: [] as string[], executable: "claude", now: initialTime,
@@ -59,7 +62,10 @@ function harness(
     help, probeCalls: [] as string[], settingsSupported: false, modsSupported: false,
     modResult: "no hooks module to load", versionOutput: "2.1.287 (Claude Code)",
     executableAfterSetup: undefined as string | undefined, sideloadBlocked: false, helpFailuresRemaining: 0,
-    hooksSettingsPath: "C:/extension storage/attention-hooks.json" as string | undefined
+    hooksSettingsPath: "C:/extension storage/attention-hooks.json" as string | undefined,
+    confirmForget: true,
+    failTranscriptDelete: false,
+    errorResponse: undefined as Promise<string | undefined> | undefined
   };
   let id = 0;
   const claudeSessionIds: readonly string[] = [firstId, secondId];
@@ -70,6 +76,17 @@ function harness(
   });
   const dependencies = {
     manager, logger, store, currentWorkspace: () => controls.workspace,
+    resolveTranscriptDirectory: async () => path.resolve("claude-config-test-fixture"),
+    confirmForgetSession: async (session: ResumableSessionSnapshot) => {
+      forgetPrompts.push(session);
+      return controls.confirmForget;
+    },
+    deleteTranscript: async (uuid: string, directory: string) => {
+      transcriptDeletes.push({ uuid, directory });
+      if (controls.failTranscriptDelete) {
+        throw new Error("test transcript deletion failed");
+      }
+    },
     ...(composerCleanup?{forgetComposerState: (uuid:string) => composerStore.forget(uuid)}:{}),
     setup: {
       ensureConfigured: async () => {
@@ -92,7 +109,7 @@ function harness(
         errors.push({ message, actions });
         const action = controls.action;
         controls.action = undefined;
-        return action;
+        return controls.errorResponse ?? action;
       }
     },
     commands: {
@@ -142,6 +159,7 @@ function harness(
   };
   const controller = new LaunchController(dependencies);
   return { controller, store, composerStore, manager, ptys, controls, errors, warnings, executedCommands, logs, state, logger,
+    forgetPrompts, transcriptDeletes,
     logsOpened: () => logsOpened,
     dispose: () => { manager.dispose(); store.dispose(); } };
 }
@@ -709,17 +727,96 @@ describe("session resume orchestration", () => {
     h.dispose();
   });
 
-  it("forgets only known non-live metadata and persists the removal", async () => {
+  it("confirms, deletes the selected transcript, and persists the removal", async () => {
     const h = harness();
     await seed(h);
     await seed(h, { claudeSessionId: secondId });
 
     await h.controller.forgetSession(firstId);
 
+    assert.equal(h.forgetPrompts[0]?.claudeSessionId, firstId);
+    assert.deepEqual(h.transcriptDeletes.map(({ uuid }) => uuid), [firstId]);
     assert.deepEqual(h.store.sessions.map((session) => session.claudeSessionId), [secondId]);
     const reloaded = new ResumableSessionStore(h.state, () => undefined);
     assert.deepEqual(reloaded.sessions.map((session) => session.claudeSessionId), [secondId]);
     reloaded.dispose();
+    h.dispose();
+  });
+
+  it("preserves the transcript, draft, and metadata when forgetting is cancelled", async () => {
+    const h = harness("supported", undefined, true);
+    await seed(h);
+    await h.composerStore.saveDraft(composerSession(firstId));
+    h.controls.confirmForget = false;
+
+    await h.controller.forgetSession(firstId);
+
+    assert.equal(h.forgetPrompts[0]?.claudeSessionId, firstId);
+    assert.deepEqual(h.transcriptDeletes, []);
+    assert.equal(h.composerStore.get(firstId)?.draft.text, "first draft");
+    assert.equal(h.store.sessions[0]?.claudeSessionId, firstId);
+    h.dispose();
+  });
+
+  it("retains a new record with an unresolved config instead of deleting from the current profile", async () => {
+    const h = harness();
+    await seed(h, { transcriptConfigDirectory: null });
+
+    await h.controller.forgetSession(firstId);
+
+    assert.deepEqual(h.transcriptDeletes, []);
+    assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, null);
+    assert.match(h.errors[0]?.message ?? "", /location could not be verified/);
+    h.dispose();
+  });
+
+  it("keeps a failed transcript deletion available for retry", async () => {
+    const h = harness("supported", undefined, true);
+    await seed(h);
+    await h.composerStore.saveDraft(composerSession(firstId));
+    h.controls.failTranscriptDelete = true;
+    let dismiss!: () => void;
+    h.controls.errorResponse = new Promise((resolve) => { dismiss = () => resolve(undefined); });
+
+    await h.controller.forgetSession(firstId);
+
+    assert.match(h.errors[0]?.message ?? "", /transcript.*could not be deleted/i);
+    assert.equal(h.composerStore.get(firstId)?.draft.text, "first draft");
+    const reloaded = new ResumableSessionStore(h.state, () => undefined);
+    assert.ok(reloaded.sessions[0]);
+    assert.equal(reloaded.sessions[0].forgetPending, true);
+    reloaded.dispose();
+    await h.controller.resumeSession(firstId);
+    assert.deepEqual(h.ptys.spawnedSpecs, []);
+    h.controls.failTranscriptDelete = false;
+    await h.controller.forgetSession(firstId);
+    assert.deepEqual(h.store.sessions, []);
+    assert.equal(h.composerStore.get(firstId), undefined);
+    dismiss();
+    h.dispose();
+  });
+
+  it("keeps the cleanup marker if the last workspace write fails after transcript deletion", async () => {
+    const h = harness();
+    const configDirectory = path.resolve("claude-config-test-fixture");
+    await seed(h, { transcriptConfigDirectory: configDirectory });
+    const update = h.state.update.bind(h.state);
+    let failRemoval = true;
+    h.state.update = async (key, value) => {
+      if (failRemoval && JSON.stringify(value) === '{"schemaVersion":1,"sessions":[]}') {
+        throw new Error("final workspace write failed");
+      }
+      await update(key, value);
+    };
+
+    await h.controller.forgetSession(firstId);
+
+    assert.deepEqual(h.transcriptDeletes, [{ uuid: firstId, directory: configDirectory }]);
+    assert.equal(h.store.sessions[0]?.forgetPending, true);
+    assert.match(h.errors[0]?.message ?? "", /session data could not be cleared/i);
+    failRemoval = false;
+    await h.controller.forgetSession(firstId);
+    assert.deepEqual(h.store.sessions, []);
     h.dispose();
   });
 
@@ -732,6 +829,8 @@ describe("session resume orchestration", () => {
     await h.controller.forgetSession(firstId);
 
     assert.equal(h.store.sessions[0]?.claudeSessionId, firstId);
+    assert.deepEqual(h.forgetPrompts, []);
+    assert.deepEqual(h.transcriptDeletes, []);
     h.dispose();
   });
 
@@ -758,7 +857,9 @@ describe("session resume orchestration", () => {
     const update = h.state.update.bind(h.state);
     let releaseWrite: (() => void) | undefined;
     h.state.update = async (key, value) => {
-      await new Promise<void>((resolve) => { releaseWrite = resolve; });
+      if (releaseWrite === undefined) {
+        await new Promise<void>((resolve) => { releaseWrite = resolve; });
+      }
       await update(key, value);
     };
     const pendingForget = h.controller.forgetSession(firstId);
@@ -1102,6 +1203,8 @@ describe("session resume orchestration", () => {
     await resume(h, firstId);
     await settle();
     assert.deepEqual(h.store.sessions.map((session) => session.claudeSessionId), [secondId]);
+    assert.equal(h.forgetPrompts[0]?.claudeSessionId, firstId);
+    assert.deepEqual(h.transcriptDeletes.map(({ uuid }) => uuid), [firstId]);
     const reloadedComposer=new ComposerStore(h.state);
     assert.equal(reloadedComposer.get(firstId),undefined);
     assert.equal(reloadedComposer.get(secondId)?.draft.text,"first draft");
@@ -1151,7 +1254,9 @@ describe("session resume orchestration", () => {
     assert.deepEqual(h.ptys.spawnedSpecs[0]?.args, ["--session-id", firstId]);
     assert.equal(h.manager.sessions[0]?.claudeSessionId, firstId);
     assert.deepEqual(startingDocuments, [[]]);
-    assert.deepEqual(h.store.sessions, [{
+    const { transcriptConfigDirectory, ...saved } = h.store.sessions[0]!;
+    assert.ok(transcriptConfigDirectory && path.isAbsolute(transcriptConfigDirectory));
+    assert.deepEqual([saved], [{
       claudeSessionId: firstId, displayName: "Alpha 1", rootId: alphaId, rootLabel: "Alpha",
       rootPath: "C:/alpha", createdAt: "2026-09-06T10:00:00.000Z", lastLaunchedAt: "2026-09-06T10:00:00.000Z"
     }]);

@@ -263,14 +263,24 @@ export class ComposerRuntime implements vscode.Disposable {
   }
 
   async forget(uuid:string):Promise<void> {
+    await this.forgetSavedData(uuid, this.options.ownsResumable(uuid));
+  }
+
+  async forgetDraft(uuid: string): Promise<void> {
+    await this.forgetSavedData(uuid, false);
+  }
+
+  private async forgetSavedData(uuid: string, deleteTranscript: boolean): Promise<void> {
     if(this.closed || !isCanonicalUuid(uuid) || this.restoring.has(uuid) || this.forgetting.has(uuid) || this.options.operationPending(uuid)
       || this.options.sessions.sessions.some(s=>s.claudeSessionId===uuid)
-      || (this.options.store.getRecoverable(uuid)===undefined && !this.options.ownsResumable(uuid)))return;
+      || (!deleteTranscript && this.options.store.getRecoverable(uuid)===undefined))return;
     this.forgetting.add(uuid);
     try{
-      await this.options.forgetResumable(uuid);
-      if(this.options.ownsResumable(uuid) || this.options.operationPending(uuid) || this.options.sessions.sessions.some(s=>s.claudeSessionId===uuid))return;
-      await this.controller.forget(uuid);
+      if (deleteTranscript) {
+        await this.options.forgetResumable(uuid);
+      } else {
+        await this.controller.forget(uuid);
+      }
     }finally{this.forgetting.delete(uuid);}
   }
 

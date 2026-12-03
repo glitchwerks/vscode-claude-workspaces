@@ -17,6 +17,9 @@ export interface ResumableSessionSnapshot {
   readonly rootPath: string;
   readonly createdAt: string;
   readonly lastLaunchedAt: string;
+  /** Null records a launch whose config location could not be resolved. */
+  readonly transcriptConfigDirectory?: string | null;
+  readonly forgetPending?: true;
 }
 
 /** Version-1 workspace-state document for persisted resumable session metadata. */
@@ -184,6 +187,11 @@ function createSnapshot(value: unknown): ResumableSessionSnapshot {
   const rootPath = readRequiredString(value.rootPath);
   const createdAt = readIsoTimestamp(value.createdAt);
   const lastLaunchedAt = readIsoTimestamp(value.lastLaunchedAt);
+  const transcriptConfigDirectory = value.transcriptConfigDirectory == null
+    ? value.transcriptConfigDirectory : readRequiredString(value.transcriptConfigDirectory);
+  if (value.forgetPending !== undefined && value.forgetPending !== true) {
+    throw new TypeError("Invalid pending Claude session deletion.");
+  }
   return Object.freeze({
     claudeSessionId,
     displayName,
@@ -191,7 +199,9 @@ function createSnapshot(value: unknown): ResumableSessionSnapshot {
     rootLabel,
     rootPath,
     createdAt,
-    lastLaunchedAt
+    lastLaunchedAt,
+    ...(transcriptConfigDirectory === undefined ? {} : { transcriptConfigDirectory }),
+    ...(value.forgetPending === true ? { forgetPending: true as const } : {})
   });
 }
 

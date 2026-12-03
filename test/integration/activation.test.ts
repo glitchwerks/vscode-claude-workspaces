@@ -742,6 +742,31 @@ describe("activation boundary", () => {
       harness.receivedMessage.fire({ type: "resumeSession", claudeSessionId: validId });
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.deepEqual(resumes, [validId]);
+      const pending = store.sessions.find((session) => session.claudeSessionId !== validId)!;
+      await store.updateExisting({ ...pending, forgetPending: true, transcriptConfigDirectory: configDirectory });
+      const latest = (posted as Array<{ type: string; sessions?: unknown[] }>)
+        .filter((message) => message.type === "resumableSessionsChanged").at(-1);
+      assert.ok(latest?.sessions?.some((session) =>
+        JSON.stringify(session) === JSON.stringify({ ...pending, forgetPending: true })
+      ), "pending deletion must remain visible without a transcript or exposing the config directory");
+      const alternateId = "33333333-3333-4333-8333-333333333333";
+      const alternateConfig = path.join(configDirectory, "alternate");
+      const alternateProject = path.join(alternateConfig, "projects", "test-project");
+      await mkdir(alternateProject, { recursive: true });
+      await writeFile(path.join(alternateProject, `${alternateId}.jsonl`),
+        '{"type":"user","message":{"role":"user","content":"alternate fixture"}}\n');
+      const alternateReady = new Promise<unknown>((resolve) => {
+        harness.view.webview.postMessage = async (message: { sessions?: Array<{ claudeSessionId: string }> }) => {
+          const row = message.sessions?.find((session) => session.claudeSessionId === alternateId);
+          if (row !== undefined) {
+            resolve(row);
+          }
+          return true;
+        };
+      });
+      const alternate = { ...pending, claudeSessionId: alternateId, displayName: "Other profile" };
+      await store.upsert({ ...alternate, transcriptConfigDirectory: alternateConfig });
+      assert.deepEqual(await alternateReady, { ...alternate, forgetOnly: true });
     } finally {
       context.subscriptions.forEach((subscription) => subscription.dispose());
       original.dispose();

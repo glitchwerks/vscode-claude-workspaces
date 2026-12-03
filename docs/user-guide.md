@@ -214,8 +214,12 @@ Select a row to resume. Claude Workspaces checks the recorded root and resolves
 the current executable, imports, and filesystem availability. The list hides
 conversations that already have a live session.
 
-Click the row's **×** to forget its saved entry, editor draft, and recent prompts.
-Claude retains the transcript.
+Click the row’s **×** and confirm **Forget and Delete** to permanently delete
+its local Claude transcript and remove the saved entry, editor draft, and recent
+prompts. Close the session in any other window or terminal before confirming.
+An interrupted cleanup stays in the list as **Finish forgetting** so you can retry.
+A transcript stored in a previous Claude profile can still be forgotten from
+the list.
 
 **Forget Session** is also available from failed-resume notifications. If the
 saved root is missing or has changed, the notification also offers **Start New**
@@ -442,8 +446,9 @@ the Terminal remains available.
 - Use **Configure Workspace…** after workspace roots change or when a launch
   skips unavailable local or network import roots.
 - If a saved root was removed, renamed, or moved, choose **Start New** to launch
-  from the current default configuration, **Forget Session** to remove its saved
-  metadata, or **Configure Workspace…** to review roots and imports.
+  from the current default configuration, **Forget Session** to delete its
+  local transcript and saved entry, or **Configure Workspace…** to review roots
+  and imports.
 - If Claude rejects a saved UUID after its transcript was cleaned up, choose
   **Start New**, **Forget Session**, or **Open Logs**. Closing the notification
   leaves the saved metadata unchanged.

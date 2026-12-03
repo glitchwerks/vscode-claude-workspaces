@@ -20,6 +20,9 @@ type HookSettingsAdmission = { path: string | undefined; failure?: "unsupported"
 interface LaunchControllerDependencies {
   readonly store: ResumableSessionStore;
   readonly forgetComposerState?:(uuid:string)=>Promise<void>;
+  readonly confirmForgetSession: (session: ResumableSessionSnapshot) => Promise<boolean>;
+  readonly deleteTranscript: (uuid: string, configDirectory: string) => Promise<void>;
+  readonly resolveTranscriptDirectory: (root: string, environment: NodeJS.ProcessEnv) => Promise<string | undefined>;
   readonly claudeCapabilities: Pick<ClaudeCapabilityProbe, "get">;
   readonly createClaudeSessionId: () => string;
   readonly now: () => number;
@@ -41,7 +44,7 @@ export class LaunchController {
   readonly commandHandlers: Partial<Record<ClaudeWorkspacesCommandId, () => unknown | PromiseLike<unknown>>>;
   private readonly requestsBySpec = new WeakMap<object, LaunchRequest>();
   private readonly resumesBySpec = new WeakMap<object, string>();
-  private readonly pendingResumes = new Set<string>();
+  private readonly pendingResumes = new Map<string, Promise<void>>();
   private readonly pendingForgets = new Set<string>();
   private readonly hookSettingsWarnings = new Set<string>();
   private readonly completionReporterWarnings = new Map<string, Set<string>>();
@@ -84,14 +87,15 @@ export class LaunchController {
 
   async launchDraftRestore(source:SavedComposerSession):Promise<ManagedSessionSnapshot|undefined> {
     const uuid=source.claudeSessionId;
-    if(!isCanonicalUuid(uuid) || !this.canRestoreDraft(source) || this.isSessionOperationPending(uuid) || this.isLive(uuid))return undefined;
-    this.pendingResumes.add(uuid);
+    if(!isCanonicalUuid(uuid) || !this.canRestoreDraft(source) || this.isSessionOperationPending(uuid) || this.isLive(uuid)
+      || this.dependencies.store.sessions.some(session=>session.claudeSessionId===uuid && session.forgetPending))return undefined;
+    const release = this.reserveResume(uuid);
     try{
       const request:LaunchRequest={rootMode:"explicit",explicitRoot:source.rootId};
       const plan=await this.plan(request);
       if(plan===undefined || plan.root.id!==source.rootId || plan.cwd!==source.rootPath || !this.canRestoreDraft(source) || this.isLive(uuid))return undefined;
       return await this.launchNewPlan(plan,request,undefined,source);
-    }finally{this.pendingResumes.delete(uuid);}
+    }finally{release();}
   }
 
   /** Assigns fresh identity and persists only a successfully running launch. */
@@ -115,6 +119,7 @@ export class LaunchController {
     const session = await this.dependencies.manager.launch(spec, { claudeSessionId });
     if (session?.state === "running" && claudeSessionId !== undefined) {
       const timestamp = new Date(this.dependencies.now()).toISOString();
+      const transcriptConfigDirectory = await this.dependencies.resolveTranscriptDirectory(spec.cwd, spec.env) ?? null;
       await this.dependencies.store.upsert({
         claudeSessionId,
         displayName: session.displayName,
@@ -122,7 +127,8 @@ export class LaunchController {
         rootLabel: spec.root.label,
         rootPath: spec.cwd,
         createdAt: timestamp,
-        lastLaunchedAt: timestamp
+        lastLaunchedAt: timestamp,
+        transcriptConfigDirectory
       }).then(
         () => this.dependencies.logger.persistenceWrite("create", "success", claudeSessionId),
         () => this.dependencies.logger.persistenceWrite("create", "failed", claudeSessionId)
@@ -146,30 +152,46 @@ export class LaunchController {
     }
   }
 
-  /** Removes only known inactive metadata after its workspace-state write succeeds. */
+  /** Deletes the confirmed inactive session's transcript and then its workspace data. */
   async forgetSession(claudeSessionId: string): Promise<void> {
+    const stored = this.dependencies.store.sessions.find((session) => session.claudeSessionId === claudeSessionId);
     if (
-      !this.dependencies.store.sessions.some((session) => session.claudeSessionId === claudeSessionId) ||
-      this.pendingResumes.has(claudeSessionId) ||
-      this.pendingForgets.has(claudeSessionId) ||
-      this.isLive(claudeSessionId)
+      stored === undefined || this.isSessionOperationPending(claudeSessionId) || this.isLive(claudeSessionId)
     ) {
       return;
     }
     this.pendingForgets.add(claudeSessionId);
+    let failureMessage = "Claude session could not be forgotten.";
     try {
-      await this.dependencies.store.forget(claudeSessionId);
+      if (!await this.dependencies.confirmForgetSession(stored) || this.isLive(claudeSessionId) ||
+          !this.dependencies.store.sessions.some((session) => session.claudeSessionId === claudeSessionId)) {
+        return;
+      }
+      const configDirectory = stored.transcriptConfigDirectory === undefined
+        ? await this.dependencies.resolveTranscriptDirectory(stored.rootPath, process.env)
+        : stored.transcriptConfigDirectory;
+      if (typeof configDirectory !== "string") {
+        failureMessage = "The Claude transcript location could not be verified.";
+        throw new Error(failureMessage);
+      }
+      if (!stored.forgetPending) {
+        // Persist the retry entry before an irreversible filesystem operation.
+        await this.dependencies.store.updateExisting({
+          ...stored, forgetPending: true, transcriptConfigDirectory: configDirectory
+        });
+      }
+      failureMessage = "The Claude transcript could not be deleted safely. Choose Forget Session to retry.";
+      await this.dependencies.deleteTranscript(claudeSessionId, configDirectory);
+      failureMessage = "Claude session data could not be cleared. Choose Forget Session to retry.";
       await this.dependencies.forgetComposerState?.(claudeSessionId);
+      await this.dependencies.store.forget(claudeSessionId);
       this.dependencies.logger.persistenceWrite("forget", "success", claudeSessionId);
     } catch {
       this.dependencies.logger.persistenceWrite("forget", "failed", claudeSessionId);
-      const action = await this.dependencies.notifications.showErrorMessage(
-        "Claude session could not be forgotten.",
+      void this.handleAction(this.dependencies.notifications.showErrorMessage(
+        failureMessage,
         "Open Logs"
-      );
-      if (action === "Open Logs") {
-        this.dependencies.logger.show();
-      }
+      ), undefined).catch((error: unknown) => this.dependencies.logger.startupError(error));
     } finally {
       this.pendingForgets.delete(claudeSessionId);
     }
@@ -183,14 +205,18 @@ export class LaunchController {
       this.dependencies.logger.resumeRejected("unknown-session");
       return;
     }
-    if (this.pendingResumes.has(claudeSessionId) || this.pendingForgets.has(claudeSessionId) ||
-        this.isLive(claudeSessionId)) {
+    if (stored.forgetPending || this.pendingForgets.has(claudeSessionId)) {
+      this.dependencies.logger.resumeRejected("forget-pending", stored.claudeSessionId);
+      await this.dependencies.notifications.showWarningMessage("Forgetting this Claude session is in progress. Use Forget Session to finish.");
+      return;
+    }
+    if (this.pendingResumes.has(claudeSessionId) || this.isLive(claudeSessionId)) {
       this.dependencies.logger.resumeRejected("already-live", stored.claudeSessionId);
       await this.dependencies.notifications.showWarningMessage("This Claude session is already live.");
       return;
     }
     // Reserve before any asynchronous boundary so rapid requests cannot launch duplicate PTYs.
-    this.pendingResumes.add(claudeSessionId);
+    const release = this.reserveResume(claudeSessionId);
     try {
       if (!this.hasCurrentRoot(stored)) {
         this.reportResumeFailure(claudeSessionId, true);
@@ -250,8 +276,18 @@ export class LaunchController {
         );
       }
     } finally {
-      this.pendingResumes.delete(claudeSessionId);
+      release();
     }
+  }
+
+  /** Lets recovery wait until a failed resume has released its session identity. */
+  private reserveResume(claudeSessionId: string): () => void {
+    let resolve!: () => void;
+    this.pendingResumes.set(claudeSessionId, new Promise<void>((done) => { resolve = done; }));
+    return () => {
+      this.pendingResumes.delete(claudeSessionId);
+      resolve();
+    };
   }
 
   /** Checks owned live sessions, including provisional and closing records. */
@@ -387,13 +423,8 @@ export class LaunchController {
     if (action === "Start New") {
       await this.launch({ rootMode: "default" });
     } else if (action === "Forget Session") {
-      await this.dependencies.store.forget(claudeSessionId).then(
-        async () => {
-          await this.dependencies.forgetComposerState?.(claudeSessionId);
-          this.dependencies.logger.persistenceWrite("forget", "success", claudeSessionId);
-        },
-        () => this.dependencies.logger.persistenceWrite("forget", "failed", claudeSessionId)
-      );
+      await this.pendingResumes.get(claudeSessionId);
+      await this.forgetSession(claudeSessionId);
     } else if (action === "Configure Workspace…") {
       await this.configureWorkspace();
     } else if (action === "Open Logs") {

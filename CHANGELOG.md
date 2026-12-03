@@ -7,6 +7,11 @@
 - Trace Claude Backspace overrides alongside the extension's default VS Code
   shortcuts for opening Prompt Editor (#258).
 
+### Changed
+
+- **Forget Session** can permanently delete the saved Claude transcript after
+  confirmation and offers a retry if cleanup is interrupted (#274).
+
 ### Fixed
 
 - Clear the matching Claude draft after Prompt Editor saves it, even when
