@@ -188,8 +188,14 @@ export class ComposerStore implements vscode.Disposable {
     });
   }
 
-  /** A single durable replacement retains the source if the destination write fails. */
-  transferDraft(sourceUuid: string, target: SavedComposerSession, expectedSourceRevision?: number, destinationUnchanged?: () => boolean): Promise<void> {
+  /** Atomically moves or copies a saved draft into an untouched destination. */
+  transferDraft(
+    sourceUuid: string,
+    target: SavedComposerSession,
+    expectedSourceRevision?: number,
+    destinationUnchanged?: () => boolean,
+    mode: "move" | "copy" = "move"
+  ): Promise<void> {
     let snapshot: SavedComposerSession;
     try { snapshot = normalizeSession(target); } catch (error) { return Promise.reject(error); }
     return this.enqueue(async () => {
@@ -203,13 +209,16 @@ export class ComposerStore implements vscode.Disposable {
       }
       if (destinationUnchanged?.() === false) { throw new Error("Composer destination changed before transfer."); }
       const sessions = new Map(this.sessions);
-      sessions.delete(sourceUuid);
-      sessions.set(targetUuid, Object.freeze({ ...snapshot, draft: source.draft, recent: Object.freeze([]) }));
-      // Commit the source tombstone together with the destination, never before it persists.
+      // A fresh destination can already have a revision-one edit traveling to the host.
+      const draft = mode === "copy" ? Object.freeze({ ...source.draft, revision: 1 }) : source.draft;
+      sessions.set(targetUuid, Object.freeze({ ...snapshot, draft, recent: Object.freeze([]) }));
       const forgotten = new Set(this.forgotten);
-      forgotten.add(sourceUuid);
       const accepted = new Map(this.accepted);
-      accepted.delete(sourceUuid);
+      if (mode === "move") {
+        sessions.delete(sourceUuid);
+        forgotten.add(sourceUuid);
+        accepted.delete(sourceUuid);
+      }
       try {
         await this.persist(sessions, {
           forgotten, accepted,
@@ -219,7 +228,9 @@ export class ComposerStore implements vscode.Disposable {
         if (destinationUnchanged?.() === false) { throw new Error("Composer destination changed during transfer.", {cause:error}); }
         throw error;
       }
-      this.forgotten.add(sourceUuid);
+      if (mode === "move") {
+        this.forgotten.add(sourceUuid);
+      }
     });
   }
 

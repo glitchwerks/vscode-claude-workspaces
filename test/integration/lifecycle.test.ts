@@ -366,6 +366,7 @@ describe("managed lifecycle", () => {
     const originalId = "11111111-1111-4111-8111-111111111111";
     const firstClearId = "22222222-2222-4222-8222-222222222222";
     const latestId = "33333333-3333-4333-8333-333333333333";
+    const closeClearId = "44444444-4444-4444-8444-444444444444";
     const context = {
       extensionUri: vscode.Uri.file(extensionPath),
       globalStorageUri: vscode.Uri.file(storagePath),
@@ -503,7 +504,7 @@ describe("managed lifecycle", () => {
 
       const original = api.resumableSessions.sessions[0]!;
       assert.equal(original.claudeSessionId, originalId);
-      const managedSessionId = ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID;
+      let managedSessionId = ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID;
       let eventNumber = 0;
       async function publishClearEvent(
         hookEventName: "SessionStart" | "SessionEnd",
@@ -545,6 +546,13 @@ describe("managed lifecycle", () => {
       assert.ok(resumeIndex >= 0);
       assert.equal(resumed.args[resumeIndex + 1], latestId);
       assert.equal(resumed.cwd, original.rootPath);
+
+      managedSessionId = resumed.env.CLAUDE_WORKSPACES_SESSION_ID;
+      await publishClearEvent("SessionEnd", latestId);
+      await commands.run(commandIds.closeSession);
+      // The termination request finished, but the PTY has not reported its exit.
+      await publishClearEvent("SessionStart", closeClearId, () => ptys.ptys[1]!.emitExit({ exitCode: 0 }));
+      assert.deepEqual(api.resumableSessions.sessions.map((session) => session.claudeSessionId), [closeClearId]);
     } finally {
       await deactivate();
       context.subscriptions.forEach((subscription) => subscription.dispose());

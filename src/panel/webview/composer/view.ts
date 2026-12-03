@@ -415,7 +415,7 @@ export function createComposerView(options:ComposerViewOptions):ComposerView {
         const rebased={...current,revision:current.revision+1};editor.setDraft(rebased);saveStatus.textContent="Saving…";
         post({type:"composerDraftChanged",target,draft:rebased});
       }
-      editorParent.hidden=false;notice.textContent=canSubmit?"":`Sending requires Claude CLI ${COMPOSER_SEND_MIN_VERSION} or later. Your draft can still be edited and saved.`;
+      editorParent.hidden=false;notice.textContent=canSubmit?"":`Sending requires Claude CLI ${COMPOSER_SEND_MIN_VERSION} or later and an active native bridge. You can still edit and save your draft, or send from the terminal.`;
     }else{
       closeInlineFiles();target=undefined;pendingSubmission=undefined;canSubmit=false;editorParent.hidden=true;resetCatalog();recent=[];fileRequestId=undefined;picker.hidden=true;historyPanel.hidden=true;
       notice.textContent="Use the terminal until this session has a Claude conversation identity. Draft saving and sending are unavailable.";

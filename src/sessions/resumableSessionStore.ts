@@ -73,6 +73,18 @@ export class ResumableSessionStore implements vscode.Disposable {
     });
   }
 
+  /** Creates an entry only if no queued mutation has claimed its UUID. */
+  insertIfAbsent(session: ResumableSessionSnapshot): Promise<boolean> {
+    return this.enqueue(async () => {
+      const normalized = createSnapshot(session);
+      if (this.currentSessions.some((candidate) => candidate.claudeSessionId === normalized.claudeSessionId)) {
+        return false;
+      }
+      await this.persist([...this.currentSessions, normalized]);
+      return true;
+    });
+  }
+
   /** Replaces metadata only if the record still exists when this queued mutation runs. */
   updateExisting(session: ResumableSessionSnapshot): Promise<void> {
     return this.enqueue(async () => {
@@ -88,15 +100,18 @@ export class ResumableSessionStore implements vscode.Disposable {
   }
 
   /** Moves an existing resume entry to its new conversation without replacing another entry. */
-  replaceSessionId(previousId: string, nextId: string): Promise<boolean> {
+  replaceSessionId(previousId: string, nextId: string): Promise<"replaced" | "missing-source" | "destination-exists"> {
     return this.enqueue(async () => {
+      if (this.currentSessions.some((session) => session.claudeSessionId === nextId)) {
+        return "destination-exists";
+      }
       const source = this.currentSessions.find((session) => session.claudeSessionId === previousId);
-      if (source === undefined || this.currentSessions.some((session) => session.claudeSessionId === nextId)) {
-        return false;
+      if (source === undefined) {
+        return "missing-source";
       }
       const replacement = createSnapshot({ ...source, claudeSessionId: nextId });
       await this.persist(this.currentSessions.map((session) => session === source ? replacement : session));
-      return true;
+      return "replaced";
     });
   }
 

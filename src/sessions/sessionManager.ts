@@ -54,7 +54,7 @@ interface SessionRecord {
   readonly pendingInput: string[];
   pendingResize: { readonly columns: number; readonly rows: number } | undefined;
   reachedRunning: boolean;
-  exitSignalsFlushed?: boolean;
+  exitDrain?: { readonly claudeSessionId: string | null; readonly completion: Promise<void> };
 }
 
 /** Owns live PTYs while exposing immutable session state to presentation code. */
@@ -86,6 +86,13 @@ export class SessionManager implements vscode.Disposable {
   /** Returns the immutable launch specification only while the manager owns its session. */
   getLaunchSpec(sessionId: SessionId): LaunchSpec | undefined {
     return this.records.find((record) => record.id === sessionId)?.spec;
+  }
+
+  /** Returns the final drain for an exited PTY under either of its owned conversation IDs. */
+  getClaudeSessionExit(claudeSessionId: string): Promise<void> | undefined {
+    return this.records.find((record) => record.exitDrain !== undefined &&
+      (record.exitDrain.claudeSessionId === claudeSessionId || record.snapshot.claudeSessionId === claudeSessionId)
+    )?.exitDrain?.completion;
   }
 
   /** Publishes a provisional session, starts its PTY, then promotes it to running. */
@@ -307,14 +314,17 @@ export class SessionManager implements vscode.Disposable {
 
   /** Runs one owned PTY termination attempt and clears its retry guard once it settles. */
   private terminateRecord(record: SessionRecord): Promise<void> {
+    if (record.exitDrain !== undefined) {
+      return record.exitDrain.completion;
+    }
     if (record.closeOperation !== undefined) {
       return record.closeOperation;
     }
-    const terminatePty = (): Promise<void> => {
-      record.exitSignalsFlushed = true;
-      return record.pty?.terminate() ?? Promise.resolve();
-    };
+    const terminatePty = (): Promise<void> => record.pty?.terminate() ?? Promise.resolve();
     const terminate = (): Promise<void> => {
+      if (record.exitDrain !== undefined) {
+        return record.exitDrain.completion;
+      }
       const flush = this.dependencies.flushSessionSignals?.(record.snapshot, record.spec);
       return flush === undefined ? terminatePty() : flush.then(terminatePty, terminatePty);
     };
@@ -322,6 +332,7 @@ export class SessionManager implements vscode.Disposable {
       : Promise.resolve().then(()=>this.dependencies.beforeTerminate!()).catch(()=>undefined).then(terminate);
     const operation = ending
       .catch((error: unknown) => this.dependencies.logger.terminationError(record.id, error))
+      .then(() => record.exitDrain?.completion)
       .then(() => {
         if (record.closeOperation === operation) {
           record.closeOperation = undefined;
@@ -479,7 +490,7 @@ export class SessionManager implements vscode.Disposable {
     record: SessionRecord,
     event: { readonly exitCode: number; readonly signal?: number }
   ): void {
-    if (!this.records.includes(record)) {
+    if (!this.records.includes(record) || record.exitDrain !== undefined) {
       return;
     }
     this.dependencies.logger.processExit(record.id, event.exitCode, event.signal);
@@ -503,19 +514,22 @@ export class SessionManager implements vscode.Disposable {
         });
       }
     };
-    const flush = !exitedBeforeRunning && !record.exitSignalsFlushed
+    const flush = !exitedBeforeRunning
       ? this.dependencies.flushSessionSignals?.(record.snapshot, record.spec) : undefined;
     if (flush === undefined) {
       finish();
       return;
     }
     // The PTY is gone, but queued hooks can still identify the final conversation.
+    record.exitDrain = {
+      claudeSessionId: record.snapshot.claudeSessionId,
+      completion: flush.then(finish, finish).catch(() => undefined)
+    };
     this.disposeRecord(record);
     if (record.snapshot.state !== "closing") {
       record.snapshot = createSnapshot({ ...record.snapshot, state: "closing", hasUnreadResponse: false });
       this.publishSessions();
     }
-    void flush.then(finish, finish);
   }
 
   private removeRecord(record: SessionRecord): void {
@@ -563,7 +577,7 @@ export class SessionManager implements vscode.Disposable {
 
   /** Logs a diagnostic if an owned PTY does not acknowledge termination in time. */
   private scheduleTerminationWarning(record: SessionRecord): void {
-    if (record.terminationWarning !== undefined) {
+    if (record.terminationWarning !== undefined || record.exitDrain !== undefined) {
       return;
     }
     const schedule = this.dependencies.schedule ?? scheduleTimeout;

@@ -73,9 +73,24 @@ describe("ResumableSessionStore", () => {
     await store.upsert(original);
     await store.upsert(other);
 
-    assert.equal(await store.replaceSessionId(firstId, secondId), false);
+    assert.equal(await store.replaceSessionId(firstId, secondId), "destination-exists");
+    assert.equal(await store.replaceSessionId(thirdId, secondId), "destination-exists");
     assert.deepEqual(store.sessions, [original, other]);
     assert.equal(memento.updates.length, 2);
+  });
+
+  it("distinguishes an absent entry from a UUID claimed by an earlier queued insert", async () => {
+    const memento = new SessionMemento(undefined, true);
+    const store = new ResumableSessionStore(memento, () => undefined);
+    assert.equal(await store.replaceSessionId(firstId, secondId), "missing-source");
+    assert.deepEqual(store.sessions, []);
+
+    const original = snapshot(secondId);
+    const insert = store.insertIfAbsent(original);
+    const collision = store.insertIfAbsent(snapshot(secondId, { displayName: "Duplicate" }));
+    assert.deepEqual(await Promise.all([insert, collision]), [true, false]);
+    assert.deepEqual(store.sessions, [original]);
+    assert.equal(memento.updates.length, 1);
   });
 
   it("retains the previous UUID after a failed write and permits a later replacement", async () => {
@@ -87,7 +102,7 @@ describe("ResumableSessionStore", () => {
 
     await assert.rejects(store.replaceSessionId(firstId, secondId), /storage unavailable/u);
     assert.deepEqual(store.sessions, [original]);
-    assert.equal(await store.replaceSessionId(firstId, thirdId), true);
+    assert.equal(await store.replaceSessionId(firstId, thirdId), "replaced");
     assert.deepEqual(new ResumableSessionStore(memento, () => undefined).sessions, [
       { ...original, claudeSessionId: thirdId }
     ]);
