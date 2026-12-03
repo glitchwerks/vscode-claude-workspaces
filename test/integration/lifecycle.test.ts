@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { renameSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ResumableSessionStore } from "../../src/sessions/resumableSessionStore";
 
 import * as vscode from "vscode";
 import type { Uri, WorkspaceFolder } from "vscode";
@@ -350,7 +352,7 @@ describe("managed lifecycle", () => {
     }
   });
 
-  it("reads waiting-session notification settings dynamically for newly opened stages", async () => {
+  it("routes attention hooks and restores the latest conversation after repeated clears", async () => {
     // Inline JSON or an unquoted path contract breaks Windows command-wrapper launches.
     const storagePath = await mkdtemp(path.join(tmpdir(), "claude workspaces hook settings "));
     const extensionPath = path.join(storagePath, "extension with spaces");
@@ -361,6 +363,10 @@ describe("managed lifecycle", () => {
     const roots = [folder("alpha", "file:///projects/alpha", 0)];
     const channelPath = path.join(storagePath, "host-channel");
     await mkdir(channelPath);
+    const originalId = "11111111-1111-4111-8111-111111111111";
+    const firstClearId = "22222222-2222-4222-8222-222222222222";
+    const latestId = "33333333-3333-4333-8333-333333333333";
+    const closeClearId = "44444444-4444-4444-8444-444444444444";
     const context = {
       extensionUri: vscode.Uri.file(extensionPath),
       globalStorageUri: vscode.Uri.file(storagePath),
@@ -369,7 +375,7 @@ describe("managed lifecycle", () => {
     } as unknown as vscode.ExtensionContext;
 
     try {
-      await activateWithDependencies(context, {
+      const api = await activateWithDependencies(context, {
         commands,
         workspace: {
           workspaceFile: uri("file:///projects/group.code-workspace"),
@@ -401,8 +407,9 @@ describe("managed lifecycle", () => {
           isAvailable: async () => true
         },
         claudeCapabilities: {
-          get: async () => ({ sessionPersistence: false, settingsFile: true })
+          get: async () => ({ sessionPersistence: true, settingsFile: true })
         },
+        createClaudeSessionId: () => originalId,
         attentionHost: { platform: "win32", remoteName: undefined, processId: 404 },
         isWindowFocused: () => false,
         attentionNotifications: {
@@ -438,9 +445,11 @@ describe("managed lifecycle", () => {
       assert.deepEqual(Object.keys(settings.hooks ?? {}).sort(), [
         "Notification",
         "SessionEnd",
+        "SessionStart",
         "Stop",
         "UserPromptSubmit"
       ]);
+      assert.equal(settings.hooks?.SessionStart?.[0]?.matcher, "clear");
       const commandsInSettings = Object.values(settings.hooks ?? {})
         .flatMap((groups) => groups)
         .flatMap((group) => group.hooks ?? []);
@@ -460,7 +469,7 @@ describe("managed lifecycle", () => {
       await writeFile(signalPath, JSON.stringify({
         schemaVersion: 1,
         managedSessionId: ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID,
-        claudeSessionId: "claude-owned-session",
+        claudeSessionId: originalId,
         hookEventName: "Notification",
         notificationType: "permission_prompt",
         createdAt: "2026-09-19T12:00:00.000Z"
@@ -471,7 +480,7 @@ describe("managed lifecycle", () => {
       await writeFile(signalPath, JSON.stringify({
         schemaVersion: 1,
         managedSessionId: ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID,
-        claudeSessionId: "claude-owned-session",
+        claudeSessionId: originalId,
         hookEventName: "UserPromptSubmit",
         notificationType: null,
         createdAt: "2026-09-19T12:01:00.000Z"
@@ -481,7 +490,7 @@ describe("managed lifecycle", () => {
       await writeFile(signalPath, JSON.stringify({
         schemaVersion: 1,
         managedSessionId: ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID,
-        claudeSessionId: "claude-owned-session",
+        claudeSessionId: originalId,
         hookEventName: "Notification",
         notificationType: "permission_prompt",
         createdAt: "2026-09-19T12:02:00.000Z"
@@ -492,6 +501,58 @@ describe("managed lifecycle", () => {
         workspaceLabel: "alpha",
         sessionName: "alpha 1"
       }]);
+
+      const original = api.resumableSessions.sessions[0]!;
+      assert.equal(original.claudeSessionId, originalId);
+      let managedSessionId = ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID;
+      let eventNumber = 0;
+      async function publishClearEvent(
+        hookEventName: "SessionStart" | "SessionEnd",
+        claudeSessionId: string,
+        afterPublish?: () => void
+      ): Promise<void> {
+        const createdAt = new Date(Date.UTC(2026, 8, 19, 13, 0, ++eventNumber)).toISOString();
+        const pendingPath = path.join(channelPath, "activation.tmp");
+        await writeFile(pendingPath, JSON.stringify({
+          schemaVersion: 1, managedSessionId, claudeSessionId, hookEventName, createdAt,
+          notificationType: null, clearLifecycle: true
+        }));
+        renameSync(pendingPath, signalPath);
+        afterPublish?.();
+        await waitForFileRemoval(signalPath);
+      }
+      await publishClearEvent("SessionStart", latestId);
+      assert.deepEqual(api.resumableSessions.sessions, [original], "unpaired starts cannot change ownership");
+      await publishClearEvent("SessionEnd", firstClearId);
+      await publishClearEvent("SessionStart", latestId);
+      assert.deepEqual(api.resumableSessions.sessions, [original], "a foreign end cannot authorize a clear");
+      await publishClearEvent("SessionEnd", originalId);
+      await publishClearEvent("SessionStart", firstClearId);
+      assert.deepEqual(api.resumableSessions.sessions, [{ ...original, claudeSessionId: firstClearId }]);
+      await publishClearEvent("SessionEnd", firstClearId);
+      // A terminal /exit can acknowledge the PTY exit before the watcher reads this file.
+      await publishClearEvent("SessionStart", latestId, () => ptys.ptys[0]!.emitExit({ exitCode: 0 }));
+
+      const persisted = new ResumableSessionStore(context.workspaceState, () => undefined);
+      try {
+        assert.deepEqual(persisted.sessions, [{ ...original, claudeSessionId: latestId }]);
+      } finally {
+        persisted.dispose();
+      }
+      await api.launchController.resumeSession(latestId);
+      const resumed = ptys.spawnedSpecs[1];
+      assert.ok(resumed);
+      const resumeIndex = resumed.args.indexOf("--resume");
+      assert.ok(resumeIndex >= 0);
+      assert.equal(resumed.args[resumeIndex + 1], latestId);
+      assert.equal(resumed.cwd, original.rootPath);
+
+      managedSessionId = resumed.env.CLAUDE_WORKSPACES_SESSION_ID;
+      await publishClearEvent("SessionEnd", latestId);
+      await commands.run(commandIds.closeSession);
+      // The termination request finished, but the PTY has not reported its exit.
+      await publishClearEvent("SessionStart", closeClearId, () => ptys.ptys[1]!.emitExit({ exitCode: 0 }));
+      assert.deepEqual(api.resumableSessions.sessions.map((session) => session.claudeSessionId), [closeClearId]);
     } finally {
       await deactivate();
       context.subscriptions.forEach((subscription) => subscription.dispose());

@@ -38,7 +38,8 @@ function workspace(path = "C:/alpha", includeAlpha = true): WorkspaceModel {
 function harness(
   help: "supported" | "unsupported" | "failed" = "supported",
   reporter?: () => NonNullable<ClaudeCapabilities["completionReporter"]>,
-  composerCleanup=false
+  composerCleanup=false,
+  flushSessionSignals?: () => Promise<void>
 ) {
   const state = new MemoryMemento();
   const composerStore = new ComposerStore(state);
@@ -64,6 +65,7 @@ function harness(
     modResult: "no hooks module to load", versionOutput: "2.1.287 (Claude Code)",
     executableAfterSetup: undefined as string | undefined, sideloadBlocked: false, helpFailuresRemaining: 0,
     hooksSettingsPath: "C:/extension storage/attention-hooks.json" as string | undefined,
+    resolveTranscriptDirectory: async () => path.resolve("claude-config-test-fixture"),
     confirmForget: true,
     selectedTranscriptDirectory: undefined as string | undefined,
     verifiedTranscriptDirectories: new Map<string, string>(),
@@ -75,11 +77,12 @@ function harness(
   let claudeId = 0;
   const manager = new SessionManager({
     ptyFactory: ptys, createId: () => `session-${++id}`, now: () => controls.now,
+    flushSessionSignals,
     logger, notifications: { notify: (notification) => controller.notify(notification) }
   });
   const dependencies = {
     manager, logger, store, currentWorkspace: () => controls.workspace,
-    resolveTranscriptDirectory: async () => path.resolve("claude-config-test-fixture"),
+    resolveTranscriptDirectory: () => controls.resolveTranscriptDirectory(),
     pickTranscriptDirectory: async () => controls.selectedTranscriptDirectory,
     verifyTranscriptDirectory: async (uuid: string, directory: string) => {
       const canonicalDirectory = controls.verifiedTranscriptDirectories.get(directory);
@@ -201,6 +204,168 @@ function reporterExpected(h: ReturnType<typeof harness>, sessionId: string): boo
 }
 
 describe("session resume orchestration", () => {
+  it("waits for the final hook scan before resuming an exited session", async () => {
+    let finishScan!: () => void;
+    const scan = new Promise<void>((resolve) => { finishScan = resolve; });
+    const h = harness("supported", undefined, false, () => scan);
+    try {
+      await h.controller.launch({ rootMode: "default" });
+      h.ptys.ptys[0]!.emitExit({ exitCode: 0 });
+
+      const resumed = resume(h, firstId);
+      await settle();
+      assert.equal(h.ptys.spawnedSpecs.length, 1);
+      finishScan();
+      await resumed;
+
+      assert.deepEqual(h.ptys.spawnedSpecs[1]?.args.slice(0, 2), ["--resume", firstId]);
+      assert.equal(h.warnings.some((message) => message.includes("already live")), false);
+    } finally {
+      finishScan();
+      h.dispose();
+    }
+  });
+
+  it("waits for the final hook scan before forgetting a saved alias of an exited session", async () => {
+    let finishScan!: () => void;
+    const scan = new Promise<void>((resolve) => { finishScan = resolve; });
+    const h = harness("supported", undefined, false, () => scan);
+    try {
+      await h.controller.launch({ rootMode: "default" });
+      const live = h.manager.sessions[0]!;
+      const update = h.state.update.bind(h.state);
+      h.state.update = async () => { throw new Error("workspace storage unavailable"); };
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), false);
+      h.state.update = update;
+      assert.equal(h.manager.sessions[0]?.claudeSessionId, secondId);
+      h.ptys.ptys[0]!.emitExit({ exitCode: 0 });
+
+      const forgotten = h.controller.forgetSession(firstId);
+      await settle();
+      assert.equal(h.store.sessions[0]?.claudeSessionId, firstId);
+      finishScan();
+      await forgotten;
+
+      assert.deepEqual(h.store.sessions, []);
+    } finally {
+      finishScan();
+      h.dispose();
+    }
+  });
+
+  it("pins the transcript directory before starting a session that can clear", async () => {
+    const h = harness();
+    const configDirectory = path.resolve("delayed-claude-config");
+    let startLookup!: () => void;
+    let finishLookup!: (directory: string) => void;
+    const lookupStarted = new Promise<void>(resolve => { startLookup = resolve; });
+    const lookupResult = new Promise<string>(resolve => { finishLookup = resolve; });
+    h.controls.resolveTranscriptDirectory = () => {
+      startLookup();
+      return lookupResult;
+    };
+
+    const launching = h.controller.launch({ rootMode: "default" });
+    try {
+      await lookupStarted;
+      assert.equal(h.ptys.spawnedSpecs.length, 0, "the PTY cannot clear before its transcript location is known");
+      finishLookup(configDirectory);
+      await launching;
+      const live = h.manager.sessions[0]!;
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), true);
+      assert.equal(h.store.sessions[0]?.claudeSessionId, secondId);
+      assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, configDirectory);
+    } finally {
+      finishLookup(configDirectory);
+      try {
+        await launching;
+      } finally {
+        h.dispose();
+      }
+    }
+  });
+
+  it("saves the latest conversation after a failed initial save and repeated clears", async () => {
+    const h = harness();
+    try {
+      const update = h.state.update.bind(h.state);
+      h.state.update = async () => {
+        h.state.update = update;
+        throw new Error("workspace storage unavailable");
+      };
+      await h.controller.launch({ rootMode: "default" });
+      const live = h.manager.sessions[0]!;
+      assert.deepEqual(h.store.sessions, []);
+
+      await h.controller.renameSession(live.id, "Recovered name");
+      h.controls.now += 60_000;
+      const latestId = "33333333-3333-4333-8333-333333333333";
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), true);
+      assert.equal(h.manager.sessions[0]?.claudeSessionId, secondId);
+      assert.equal(await h.controller.recordSessionClear(live.id, secondId, latestId), true);
+      const timestamp = new Date(initialTime).toISOString();
+      assert.deepEqual(h.store.sessions, [{
+        claudeSessionId: latestId, displayName: "Recovered name", rootId: alphaId, rootLabel: "Alpha",
+        rootPath: "C:/alpha", createdAt: timestamp, lastLaunchedAt: timestamp,
+        transcriptConfigDirectory: path.resolve("claude-config-test-fixture")
+      }]);
+
+      h.ptys.ptys[0]!.emitExit({ exitCode: 0 });
+      await resume(h, latestId);
+      assert.deepEqual(h.ptys.spawnedSpecs[1]?.args.slice(0, 2), ["--resume", latestId]);
+      assert.equal(h.ptys.spawnedSpecs[1]?.cwd, "C:/alpha");
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("tracks a valid clear without recreating deliberately removed saved metadata", async () => {
+    const h = harness();
+    try {
+      await h.controller.launch({ rootMode: "default" });
+      const live = h.manager.sessions[0]!;
+      await h.store.forget(firstId);
+
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), false);
+      assert.equal(h.manager.sessions[0]?.claudeSessionId, secondId);
+      assert.deepEqual(h.store.sessions, []);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("preserves the live Claude identity and saves the next clear when workspace storage recovers", async () => {
+    const h = harness();
+    try {
+      await h.controller.launch({ rootMode: "default" });
+      const live = h.manager.sessions[0]!;
+      const update = h.state.update.bind(h.state);
+      let unavailableWrites = 2;
+      h.state.update = async (key, value) => {
+        if (key === "claudeWorkspaces.resumableSessions" && unavailableWrites > 0) {
+          unavailableWrites -= 1;
+          throw new Error("workspace storage unavailable");
+        }
+        await update(key, value);
+      };
+
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), false);
+      assert.equal(h.manager.sessions[0]?.claudeSessionId, secondId);
+      assert.equal(h.store.sessions[0]?.claudeSessionId, firstId);
+      await h.controller.resumeSession(firstId);
+      assert.equal(h.ptys.spawnedSpecs.length, 1, "the saved key still belongs to the live managed session");
+
+      await h.controller.renameSession(live.id, "Renamed during recovery");
+      const latestId = "33333333-3333-4333-8333-333333333333";
+      assert.equal(await h.controller.recordSessionClear(live.id, secondId, latestId), true);
+      assert.deepEqual(h.store.sessions.map(({ claudeSessionId, displayName }) => ({ claudeSessionId, displayName })), [
+        { claudeSessionId: latestId, displayName: "Renamed during recovery" }
+      ]);
+    } finally {
+      h.dispose();
+    }
+  });
+
   const restore=(controller:LaunchController,source:SavedComposerSession)=>(controller as LaunchController & {
     launchDraftRestore(source:SavedComposerSession):Promise<ManagedSessionSnapshot|undefined>
   }).launchDraftRestore(source);
@@ -1016,6 +1181,7 @@ describe("session resume orchestration", () => {
   for (const help of ["unsupported", "failed"] as const) {
     it(`launches normally and logs skipped persistence when help is ${help}`, async () => {
       const h = harness(help);
+      h.controls.resolveTranscriptDirectory = async () => assert.fail("a non-persisted launch has no transcript location to pin");
       await h.controller.launch({ rootMode: "default" });
       assert.equal(h.manager.sessions[0]?.state, "running");
       assert.equal(h.manager.sessions[0]?.claudeSessionId, null);

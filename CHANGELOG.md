@@ -16,6 +16,7 @@
 
 - Clear the matching Claude draft after Prompt Editor saves it, even when
   Backspace is remapped or the Claude keybindings file is unreadable (#258).
+- Resume the current Claude conversation after running `/clear` in a managed session (#272).
 
 ## [0.13.2] - 2026-11-26
 

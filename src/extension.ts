@@ -253,6 +253,7 @@ export async function activateWithDependencies(
   const now = dependencies.now ?? (() => Date.now());
   const composerStore=new ComposerStore(context.workspaceState);
   let sessionViewVisible = false;
+  let flushAttentionSignals: (() => Promise<void>) | undefined;
   // The factory is constructed first and retains this local slot across shutdown.
   // eslint-disable-next-line prefer-const
   let companionRuntime: CompanionRuntime | undefined;
@@ -297,6 +298,10 @@ export async function activateWithDependencies(
       }
     },
     beforeTerminate:()=>composerRuntime?.controller.flush() ?? Promise.resolve(),
+    flushSessionSignals: (session, spec) =>
+      session.claudeSessionId !== null && hooksSettingsPath !== undefined &&
+        spec.args[0] === "--settings" && spec.args[1] === hooksSettingsPath
+        ? flushAttentionSignals?.() : undefined,
     ptyFactory: {spawn: spec => companionRuntime?.observeSpawn(baseFactory,spec) ?? baseFactory.spawn(spec)},
     createId: () => randomUUID(),
     now,
@@ -440,7 +445,8 @@ export async function activateWithDependencies(
         );
       },
       (record) => activityDiagnostics.record(record),
-      () => activityDiagnostics.active
+      () => activityDiagnostics.active,
+      (id, previousId, nextId) => controller.recordSessionClear(id, previousId, nextId)
     );
     attentionSignalProcessor = processor;
     try {
@@ -449,6 +455,7 @@ export async function activateWithDependencies(
         processor,
         () => logger.attentionChannelFailure("watch")
       );
+      flushAttentionSignals = () => watcher.flush();
       attentionSignalResources = {
         dispose: () => {
           watcher.dispose();

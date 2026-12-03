@@ -275,7 +275,7 @@ describe("attention watcher reconciliation", () => {
     }
   });
 
-  it("coalesces timer and native wakeups during slow I/O into one serialized follow-up", async () => {
+  it("coalesces wakeups and completes flush requests after the serialized follow-up", async () => {
     const snapshot = deferred<Awaited<ReturnType<typeof fileIo.readdir>>>();
     const scanning = deferred<void>();
     const removed = deferred<void>();
@@ -316,14 +316,22 @@ describe("attention watcher reconciliation", () => {
       controlled.tick();
       await scanning.promise;
       await writeFile(path.join(channel, "mid-scan.signal.json"), JSON.stringify(signal()), "utf8");
+      let completedFlushes = 0;
+      const flushes = [watcher.flush(), watcher.flush()].map(async (flush) => {
+        await flush;
+        completedFlushes += 1;
+      });
       for (let index = 0; index < 1_000; index += 1) {
         controlled.tick();
         controlled.wake();
       }
+      await Promise.resolve();
       assert.equal(scans, 2);
+      assert.equal(completedFlushes, 0);
       snapshot.resolve([]);
       await removed.promise;
-      await new Promise<void>(resolve => setImmediate(resolve));
+      await Promise.all(flushes);
+      assert.equal(completedFlushes, 2);
       assert.equal(maxActive, 1, "native and timer requests must share a serialized scan");
       assert.equal(scans, 3, "a burst needs only one follow-up snapshot");
       assert.equal(applied, 1);

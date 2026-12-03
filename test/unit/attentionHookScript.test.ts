@@ -232,6 +232,34 @@ describeOnWindows("attention hook PowerShell script", () => {
     }
   });
 
+  it("marks only the native lifecycle events that represent a clear", async function () {
+    this.timeout(PROCESS_TIMEOUT_MS);
+    const channel = await mkdtemp(path.join(tmpdir(), "attention clear "));
+    try {
+      const environment = {
+        CLAUDE_WORKSPACES_ATTENTION_CHANNEL: channel, CLAUDE_WORKSPACES_SESSION_ID: "managed-session-1"
+      };
+      for (const payload of [
+        { hook_event_name: "SessionEnd", reason: "clear", expected: true },
+        { hook_event_name: "SessionStart", source: "clear", expected: true },
+        { hook_event_name: "SessionEnd", reason: "other", expected: undefined },
+        { hook_event_name: "SessionStart", source: "resume", expected: undefined },
+        { hook_event_name: "UserPromptSubmit", source: "clear", expected: undefined }
+      ]) {
+        const { expected, ...input } = payload;
+        const result = await runHook({ session_id: "claude-session-1", ...input }, environment);
+        assert.equal(result.exitCode, 0, result.stderr);
+        const [file] = await readdir(channel);
+        assert.ok(file);
+        const signalPath = path.join(channel, file);
+        assert.equal(JSON.parse(await readFile(signalPath, "utf8")).clearLifecycle, expected);
+        await rm(signalPath);
+      }
+    } finally {
+      await rm(channel, { recursive: true, force: true });
+    }
+  });
+
   it("preserves generation metadata for paired starts and confirmed child completions", async function () {
     this.timeout(10_000);
     const channel = await mkdtemp(path.join(tmpdir(), "attention generation "));

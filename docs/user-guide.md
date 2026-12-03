@@ -130,10 +130,10 @@ skipped events and `/status` for the settings sources in the affected session.
   input-wait notification can still work if Claude Code admits its separate
   notification hook.
 - A fresh process can start the Prompt Editor’s native bridge through
-  `session.start`. Within a running Claude process, restarting the bridge
-  after `/clear` or `/resume` depends on `classic.SessionStart`. If native
-  Prompt Editor actions become unavailable, use the terminal or launch or
-  resume from Claude Workspaces to start a fresh process.
+  `session.start`. Within a running Claude process, refreshing the bridge for
+  the same conversation ID depends on `classic.SessionStart`. If `/clear` or
+  `/resume` changes the ID, use the terminal or start a fresh managed process by
+  launching or resuming from Claude Workspaces.
   [Claude Code session hooks](https://code.claude.com/docs/en/plugins/mods/reference#session)
 
 If your organization needs these hooks, ask its Claude Code administrator
@@ -303,6 +303,11 @@ session's saved metadata, draft and recent prompts. Saved drafts without an
 eligible conversation appear under **Actions → Restore Draft…**.
 **Restore draft** opens a fresh session at the original, still-valid root and
 transfers the draft into the prompt editor for review. A changed or missing root leaves the source text intact.
+
+When `/clear` starts a new conversation in the same tab, the editor copies
+unsent text and selection into the new draft if it is untouched. The earlier
+conversation keeps its original draft as a backup. Use
+**Actions → Restore Draft…** if that conversation is no longer eligible to resume.
 
 Automatic sending requires a local Windows host, UUID-backed session, admitted
 native hooks, and Claude CLI **2.1.299 or later**. Existing terminal/activity support

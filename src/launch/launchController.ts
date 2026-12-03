@@ -48,6 +48,13 @@ export class LaunchController {
   private readonly resumesBySpec = new WeakMap<object, string>();
   private readonly pendingResumes = new Map<string, Promise<void>>();
   private readonly pendingForgets = new Set<string>();
+  private readonly clearWrites = new Map<string, {
+    readonly savedId: string;
+    readonly nextId: string;
+    readonly pending: Promise<boolean>;
+  }>();
+  private readonly unsavedClearIds = new WeakMap<LaunchSpec, string>();
+  private readonly unsavedInitialSessions = new WeakMap<LaunchSpec, ResumableSessionSnapshot>();
   private readonly hookSettingsWarnings = new Set<string>();
   private readonly completionReporterWarnings = new Map<string, Set<string>>();
   private readonly completionReporterSpecs = new WeakSet<LaunchSpec>();
@@ -109,8 +116,12 @@ export class LaunchController {
       : undefined;
     const hooksSettings = await this.hooksSettingsPath(plan.executable, capabilities);
     const completionPluginPath = await this.completionPluginPath(plan.executable, hooksSettings, capabilities);
-    if(restoreSource!==undefined && (!isCanonicalUuid(claudeSessionId) || claudeSessionId===restoreSource.claudeSessionId || !this.canRestoreDraft(restoreSource) || this.isLive(restoreSource.claudeSessionId)))return undefined;
     const spec = planNewClaudeSession(plan, claudeSessionId, hooksSettings.path, completionPluginPath);
+    // Resolve before the PTY can emit a clear signal for the initial identity.
+    const transcriptConfigDirectory = isCanonicalUuid(claudeSessionId)
+      ? await this.dependencies.resolveTranscriptDirectory(spec.cwd, spec.env) ?? null
+      : null;
+    if(restoreSource!==undefined && (!isCanonicalUuid(claudeSessionId) || claudeSessionId===restoreSource.claudeSessionId || !this.canRestoreDraft(restoreSource) || this.isLive(restoreSource.claudeSessionId)))return undefined;
     if (completionPluginPath !== undefined) {
       this.completionReporterSpecs.add(spec);
     }
@@ -121,8 +132,7 @@ export class LaunchController {
     const session = await this.dependencies.manager.launch(spec, { claudeSessionId });
     if (session?.state === "running" && claudeSessionId !== undefined) {
       const timestamp = new Date(this.dependencies.now()).toISOString();
-      const transcriptConfigDirectory = await this.dependencies.resolveTranscriptDirectory(spec.cwd, spec.env) ?? null;
-      await this.dependencies.store.upsert({
+      const initialSession = {
         claudeSessionId,
         displayName: session.displayName,
         rootId: spec.root.id,
@@ -131,24 +141,80 @@ export class LaunchController {
         createdAt: timestamp,
         lastLaunchedAt: timestamp,
         transcriptConfigDirectory
-      }).then(
+      };
+      await this.dependencies.store.upsert(initialSession).then(
         () => this.dependencies.logger.persistenceWrite("create", "success", claudeSessionId),
-        () => this.dependencies.logger.persistenceWrite("create", "failed", claudeSessionId)
+        () => {
+          this.unsavedInitialSessions.set(spec, initialSession);
+          this.dependencies.logger.persistenceWrite("create", "failed", claudeSessionId);
+        }
       );
     }
     return session;
+  }
+
+  /** Replaces the saved identity after a matched native /clear lifecycle. */
+  recordSessionClear(id: string, previousId: string, nextId: string): Promise<boolean> {
+    const session = this.dependencies.manager.sessions.find((candidate) => candidate.id === id);
+    const spec = this.dependencies.manager.getLaunchSpec(id);
+    if (session?.claudeSessionId !== previousId || spec === undefined || this.clearWrites.has(id) ||
+        !isCanonicalUuid(nextId) || this.isLive(nextId)) {
+      return Promise.resolve(false);
+    }
+    const savedId = this.unsavedClearIds.get(spec) ?? previousId;
+    const replace = async () => {
+      const result = await this.dependencies.store.replaceSessionId(savedId, nextId);
+      const unsaved = this.unsavedInitialSessions.get(spec);
+      if (result !== "missing-source" || unsaved === undefined) {
+        return result;
+      }
+      const saved = await this.dependencies.store.insertIfAbsent({
+        ...unsaved, claudeSessionId: nextId, displayName: session.displayName
+      });
+      return saved ? "replaced" : "destination-exists";
+    };
+    const pending = replace().catch(replace).then(
+      (result) => {
+        if (result === "destination-exists") {
+          return false;
+        }
+        this.unsavedClearIds.delete(spec);
+        if (result === "replaced") {
+          this.unsavedInitialSessions.delete(spec);
+          if (this.resumesBySpec.get(spec) === savedId) {
+            this.resumesBySpec.set(spec, nextId);
+          }
+          this.dependencies.logger.persistenceWrite("clear", "success", nextId);
+        }
+        this.dependencies.manager.replaceClaudeSessionId(id, previousId, nextId);
+        return result === "replaced";
+      },
+      () => {
+        // The next clear can still move the last saved entry after storage recovers.
+        this.unsavedClearIds.set(spec, savedId);
+        this.dependencies.manager.replaceClaudeSessionId(id, previousId, nextId);
+        this.dependencies.logger.persistenceWrite("clear", "failed", nextId);
+        return false;
+      }
+    ).finally(() => this.clearWrites.delete(id));
+    this.clearWrites.set(id, { savedId, nextId, pending });
+    return pending;
   }
 
   /** Persists the manager's accepted display name for an identified live session. */
   async renameSession(id: string, displayName: string): Promise<void> {
     this.dependencies.manager.rename(id, displayName);
     const session = this.dependencies.manager.sessions.find((candidate) => candidate.id === id);
-    if (session !== undefined && session.claudeSessionId !== null) {
+    const savedId = session === undefined ? null : this.savedSessionId(session);
+    if (session !== undefined && savedId !== null) {
+      const transition = this.clearWrites.get(id);
+      const claudeSessionId = transition !== undefined && await transition.pending
+        ? transition.nextId : savedId;
       try {
-        await this.dependencies.store.rename(session.claudeSessionId, session.displayName);
-        this.dependencies.logger.persistenceWrite("rename", "success", session.claudeSessionId);
+        await this.dependencies.store.rename(claudeSessionId, session.displayName);
+        this.dependencies.logger.persistenceWrite("rename", "success", claudeSessionId);
       } catch (error) {
-        this.dependencies.logger.persistenceWrite("rename", "failed", session.claudeSessionId);
+        this.dependencies.logger.persistenceWrite("rename", "failed", claudeSessionId);
         throw error;
       }
     }
@@ -156,6 +222,10 @@ export class LaunchController {
 
   /** Deletes the confirmed inactive session's transcript and then its workspace data. */
   async forgetSession(claudeSessionId: string): Promise<void> {
+    const exit = this.getPendingSessionExit(claudeSessionId);
+    if (exit !== undefined) {
+      await exit;
+    }
     const stored = this.dependencies.store.sessions.find((session) => session.claudeSessionId === claudeSessionId);
     if (
       stored === undefined || this.isSessionOperationPending(claudeSessionId) || this.isLive(claudeSessionId)
@@ -212,6 +282,10 @@ export class LaunchController {
 
   /** Resumes only store-owned identities whose exact root is still in this workspace. */
   async resumeSession(claudeSessionId: string): Promise<void> {
+    const exit = this.getPendingSessionExit(claudeSessionId);
+    if (exit !== undefined) {
+      await exit;
+    }
     const stored = this.dependencies.store.sessions.find((session) => session.claudeSessionId === claudeSessionId);
     this.dependencies.logger.resumeRequested(stored?.claudeSessionId);
     if (stored === undefined) {
@@ -303,9 +377,30 @@ export class LaunchController {
     };
   }
 
+  /** Waits for an observed PTY exit by its native identity or its last saved identity. */
+  private getPendingSessionExit(claudeSessionId: string): Promise<void> | undefined {
+    const manager = this.dependencies.manager;
+    const direct = manager.getClaudeSessionExit(claudeSessionId);
+    if (direct !== undefined) {
+      return direct;
+    }
+    const alias = manager.sessions.find((session) => this.savedSessionId(session) === claudeSessionId);
+    return alias?.claudeSessionId == null ? undefined : manager.getClaudeSessionExit(alias.claudeSessionId);
+  }
+
   /** Checks owned live sessions, including provisional and closing records. */
   private isLive(claudeSessionId: string): boolean {
-    return this.dependencies.manager.sessions.some((session) => session.claudeSessionId === claudeSessionId);
+    return this.dependencies.manager.sessions.some((session) =>
+      session.claudeSessionId === claudeSessionId || this.savedSessionId(session) === claudeSessionId
+    ) ||
+      [...this.clearWrites.values()].some(({ savedId, nextId }) =>
+        savedId === claudeSessionId || nextId === claudeSessionId
+      );
+  }
+
+  private savedSessionId(session: ManagedSessionSnapshot): string | null {
+    const spec = this.dependencies.manager.getLaunchSpec(session.id);
+    return (spec === undefined ? undefined : this.unsavedClearIds.get(spec)) ?? session.claudeSessionId;
   }
 
   /** Requires both workspace identity and exact filesystem path; no fallback or path normalization. */

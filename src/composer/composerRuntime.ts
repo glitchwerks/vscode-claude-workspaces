@@ -301,18 +301,31 @@ export class ComposerRuntime implements vscode.Disposable {
   private synchronize():void {
     if(this.closed)return;
     const sessions=this.options.sessions.sessions;
+    const retired: Array<{ target: ComposerTarget; replacement: ManagedSessionSnapshot | undefined }> = [];
     for(const [id,old] of this.known){
       const current=sessions.find(s=>s.id===id);
       if(current===undefined || current.claudeSessionId!==old.claudeSessionId || current.launchedAt!==old.launchedAt){
         const generation=this.generations.get(id);
         if(isCanonicalUuid(old.claudeSessionId) && generation!==undefined){
-          const target={sessionId:id,claudeSessionId:old.claudeSessionId,generation};this.catalog.invalidate(target);
-          void this.controller.close(target).catch(()=>this.failure("storage"));
+          const target = { sessionId: id, claudeSessionId: old.claudeSessionId, generation };
+          const replacement = current?.launchedAt === old.launchedAt && current.rootId === old.rootId &&
+            current.launchedRootPath === old.launchedRootPath && isCanonicalUuid(current.claudeSessionId)
+            ? current : undefined;
+          retired.push({ target, replacement });
         }
         this.generations.delete(id);this.known.delete(id);
       }
     }
     for(const session of sessions){if(!this.generations.has(session.id))this.generations.set(session.id,randomUUID());this.known.set(session.id,session);}
+    for (const { target, replacement } of retired) {
+      this.catalog.invalidate(target);
+      const destination = replacement === undefined ? undefined : this.contextFor(replacement.id);
+      void this.controller.close(target).then(() => {
+        if (destination !== undefined) {
+          return this.controller.carryForwardDraft(target.claudeSessionId, destination);
+        }
+      }).catch(() => this.failure("storage"));
+    }
     if (this.inlineFileSearch && !this.isActive(this.inlineFileSearch.target)) this.cancelInlineFileSearch();
     void this.refresh().catch(()=>this.failure("view"));
   }
