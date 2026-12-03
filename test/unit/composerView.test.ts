@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ComposerController, type ComposerSessionContext } from "../../src/composer/composerController";
+import { ComposerStore } from "../../src/composer/composerStore";
 import { createComposerView } from "../../src/panel/webview/composer/view";
 import type { ComposerEditor, ComposerEditorOptions } from "../../src/panel/webview/composer/editor";
 import type { ComposerHostMessage, ComposerWebviewMessage } from "../../src/panel/composerProtocol";
 import type { DraftState } from "../../src/composer/composerTypes";
 import type { ComposerReferenceContext } from "../../src/panel/webview/composer/referenceDecorations";
-import { composerFirstUuid as id, composerSecondUuid as second, composerSession } from "../support/composerHarness";
+import { composerFirstUuid as id, composerSecondUuid as second, composerSession, ComposerMemento } from "../support/composerHarness";
 
 const target={sessionId:"pty-one",claudeSessionId:id,generation:second};
 const hydration:Extract<ComposerHostMessage,{type:"composerHydrate"}>={type:"composerHydrate",capability:{status:"available",target},session:composerSession(),visible:true,layout:{splitRatio:0.4},favorites:[],canSubmit:true};
@@ -440,6 +442,46 @@ describe("embedded composer view",()=>{
     h.document.querySelector<HTMLButtonElement>("#terminal")!.focus();h.view.hydrate(hydration);
     assert.equal(h.document.activeElement?.id,"terminal");
   });
+  it("keeps an in-transit edit when a higher-revision draft is copied after clear", async () => {
+    const h = harness();
+    const store = new ComposerStore(new ComposerMemento());
+    const source = composerSession(id, "previous conversation", 50);
+    const current = { ...target, claudeSessionId: second, generation: id };
+    const context: ComposerSessionContext = { ...current, rootId: source.rootId, rootPath: source.rootPath,
+      displayName: source.displayName, canSubmit: false };
+    const controller = new ComposerController({
+      store,
+      adapter: { listCommands: async () => [], submit: async () => { throw new Error("Unexpected native submit."); },
+        disposeSession: async () => undefined },
+      resolveSession: () => context,
+      liveSessions: () => [context],
+      documentId: () => id,
+      emit: message => { if (message.type === "composerHydrate") h.view.hydrate(message); },
+      validateRestore: async () => false,
+      launchRestore: async () => undefined
+    });
+    try {
+      await store.saveDraft(source);
+      await controller.select(current.sessionId, current.generation, false);
+      h.edit("typed before the host received this edit", 1);
+      await controller.carryForwardDraft(source.claudeSessionId, context);
+
+      assert.equal(h.editor.getDraft().text, "typed before the host received this edit");
+      const changes = h.messages.filter(message => message.type === "composerDraftChanged");
+      assert.deepEqual(changes.map(message => message.draft.revision), [1, 2]);
+      const saves = changes.map(message => controller.updateDraft(message.target, message.draft));
+      await controller.flush();
+      assert.deepEqual(await Promise.all(saves), ["stale", "saved"]);
+      assert.deepEqual(store.get(second)?.draft, changes.at(-1)?.draft);
+      assert.deepEqual(store.getRecoverable(source.claudeSessionId), source);
+    } finally {
+      controller.dispose();
+      store.dispose();
+      h.view.dispose();
+      h.dom.window.close();
+    }
+  });
+
   it("retains newer edits and rebases an equal-revision host clear conflict",()=>{
     const h=harness();h.edit("new local text",2);
     h.view.hydrate({...hydration,session:composerSession(id,"",2)});

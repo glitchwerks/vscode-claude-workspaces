@@ -73,6 +73,18 @@ export class ResumableSessionStore implements vscode.Disposable {
     });
   }
 
+  /** Creates an entry only if no queued mutation has claimed its UUID. */
+  insertIfAbsent(session: ResumableSessionSnapshot): Promise<boolean> {
+    return this.enqueue(async () => {
+      const normalized = createSnapshot(session);
+      if (this.currentSessions.some((candidate) => candidate.claudeSessionId === normalized.claudeSessionId)) {
+        return false;
+      }
+      await this.persist([...this.currentSessions, normalized]);
+      return true;
+    });
+  }
+
   /** Replaces metadata only if the record still exists when this queued mutation runs. */
   updateExisting(session: ResumableSessionSnapshot): Promise<void> {
     return this.enqueue(async () => {
@@ -84,6 +96,22 @@ export class ResumableSessionStore implements vscode.Disposable {
       await this.persist(this.currentSessions.map((candidate) =>
         candidate.claudeSessionId === normalized.claudeSessionId ? normalized : candidate
       ));
+    });
+  }
+
+  /** Moves an existing resume entry to its new conversation without replacing another entry. */
+  replaceSessionId(previousId: string, nextId: string): Promise<"replaced" | "missing-source" | "destination-exists"> {
+    return this.enqueue(async () => {
+      if (this.currentSessions.some((session) => session.claudeSessionId === nextId)) {
+        return "destination-exists";
+      }
+      const source = this.currentSessions.find((session) => session.claudeSessionId === previousId);
+      if (source === undefined) {
+        return "missing-source";
+      }
+      const replacement = createSnapshot({ ...source, claudeSessionId: nextId });
+      await this.persist(this.currentSessions.map((session) => session === source ? replacement : session));
+      return "replaced";
     });
   }
 
@@ -130,9 +158,9 @@ export class ResumableSessionStore implements vscode.Disposable {
   }
 
   /** Queues a mutation so each operation reads the result of every preceding write. */
-  private enqueue(operation: () => Promise<void>): Promise<void> {
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const operationResult = this.writeChain.then(operation);
-    this.writeChain = operationResult.catch(() => undefined);
+    this.writeChain = operationResult.then(() => undefined, () => undefined);
     return operationResult;
   }
 

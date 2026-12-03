@@ -195,6 +195,16 @@ try {
         notificationType = $notificationType
         createdAt = [DateTimeOffset]::UtcNow.ToString('O')
     }
+    $sourceProperty = $payload.PSObject.Properties['source']
+    $reasonProperty = $payload.PSObject.Properties['reason']
+    if (
+        ($hookEventProperty.Value -ceq 'SessionStart' -and $null -ne $sourceProperty -and
+            $sourceProperty.Value -is [string] -and $sourceProperty.Value -ceq 'clear') -or
+        ($hookEventProperty.Value -ceq 'SessionEnd' -and $null -ne $reasonProperty -and
+            $reasonProperty.Value -is [string] -and $reasonProperty.Value -ceq 'clear')
+    ) {
+        $signal['clearLifecycle'] = $true
+    }
     # The session-scoped marker is set only by the admitted paired reporter.
     $reporterReady = $env:CLAUDE_WORKSPACES_COMPLETION_SESSION -eq $claudeSessionProperty.Value
     $readyProperty = $payload.PSObject.Properties['completion_reporter_ready']

@@ -237,6 +237,39 @@ export class ComposerController implements vscode.Disposable {
     return operation;
   }
 
+  /** Carries a saved, unsent draft to the same PTY's next conversation when its editor is untouched. */
+  async carryForwardDraft(sourceUuid: string, destination: ComposerSessionContext): Promise<void> {
+    const destinationUuid = destination.claudeSessionId;
+    const source = this.options.store.get(sourceUuid);
+    const recoverable = this.options.store.getRecoverable(sourceUuid);
+    if (!isCanonicalUuid(destinationUuid) || !source?.draft.text || recoverable !== source ||
+        source.rootId !== destination.rootId || source.rootPath !== destination.rootPath) {
+      return;
+    }
+    const empty: DraftState = { revision: 0, text: "", selection: { anchor: 0, head: 0 } };
+    const untouched = (): boolean => {
+      const current = this.options.resolveSession(destination.sessionId);
+      const working = this.working.get(destinationUuid);
+      return !this.disposed && current?.claudeSessionId === destinationUuid &&
+        current.generation === destination.generation &&
+        (working === undefined || sameDraft(working.session.draft, empty));
+    };
+    const destinationUnchanged = (): boolean =>
+      untouched() && this.options.store.getRecoverable(destinationUuid) === undefined;
+    if (!destinationUnchanged()) {
+      return;
+    }
+    await this.options.store.transferDraft(sourceUuid, {
+      claudeSessionId: destinationUuid,
+      rootId: destination.rootId,
+      rootPath: destination.rootPath,
+      displayName: destination.displayName,
+      draft: source.draft,
+      recent: []
+    }, source.draft.revision, destinationUnchanged, "copy");
+    this.adoptStoredDraft(destinationUuid, untouched);
+  }
+
   async flush():Promise<void> {
     do {
       await Promise.all([...this.pending.keys()].map(uuid=>this.save(uuid)));
@@ -332,12 +365,15 @@ export class ComposerController implements vscode.Disposable {
     };
     await this.options.store.transferDraft(uuid,{claudeSessionId:destinationUuid,rootId:destination.rootId,rootPath:destination.rootPath,displayName:destination.displayName,draft:source.draft,recent:[]},expectedRevision,destinationUnchanged);
     this.working.delete(uuid);
+    this.adoptStoredDraft(destinationUuid, destinationUnchanged);
+    return { sessionId: destination.sessionId, claudeSessionId: destinationUuid, generation: destination.generation };
+  }
+  private adoptStoredDraft(destinationUuid: string, destinationUnchanged: () => boolean): void {
     const working=this.working.get(destinationUuid);const stored=this.options.store.get(destinationUuid);
     if(working!==undefined && stored!==undefined && destinationUnchanged()){
       working.session=stored;
       if(this.active?.status==="available" && sameTarget(this.active.target,working.target))this.hydrate();
     }
-    return { sessionId: destination.sessionId, claudeSessionId: destinationUuid, generation: destination.generation };
   }
   private hydrate():void {
     if(this.active===undefined)return;
