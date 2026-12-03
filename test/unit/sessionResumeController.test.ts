@@ -54,6 +54,7 @@ function harness(
   const errors: Array<{ message: string; actions: string[] }> = [];
   const warnings: string[] = [];
   const forgetPrompts: ResumableSessionSnapshot[] = [];
+  const forgetPromptDirectories: Array<string | undefined> = [];
   const transcriptDeletes: Array<{ uuid: string; directory: string }> = [];
   const executedCommands: Array<{ command: string; args: unknown[] }> = [];
   const controls = {
@@ -64,6 +65,8 @@ function harness(
     executableAfterSetup: undefined as string | undefined, sideloadBlocked: false, helpFailuresRemaining: 0,
     hooksSettingsPath: "C:/extension storage/attention-hooks.json" as string | undefined,
     confirmForget: true,
+    selectedTranscriptDirectory: undefined as string | undefined,
+    verifiedTranscriptDirectories: new Map<string, string>(),
     failTranscriptDelete: false,
     errorResponse: undefined as Promise<string | undefined> | undefined
   };
@@ -77,8 +80,17 @@ function harness(
   const dependencies = {
     manager, logger, store, currentWorkspace: () => controls.workspace,
     resolveTranscriptDirectory: async () => path.resolve("claude-config-test-fixture"),
-    confirmForgetSession: async (session: ResumableSessionSnapshot) => {
+    pickTranscriptDirectory: async () => controls.selectedTranscriptDirectory,
+    verifyTranscriptDirectory: async (uuid: string, directory: string) => {
+      const canonicalDirectory = controls.verifiedTranscriptDirectories.get(directory);
+      if (uuid !== firstId || canonicalDirectory === undefined) {
+        throw new Error("No unique matching transcript");
+      }
+      return canonicalDirectory;
+    },
+    confirmForgetSession: async (session: ResumableSessionSnapshot, directory?: string) => {
       forgetPrompts.push(session);
+      forgetPromptDirectories.push(directory);
       return controls.confirmForget;
     },
     deleteTranscript: async (uuid: string, directory: string) => {
@@ -159,7 +171,7 @@ function harness(
   };
   const controller = new LaunchController(dependencies);
   return { controller, store, composerStore, manager, ptys, controls, errors, warnings, executedCommands, logs, state, logger,
-    forgetPrompts, transcriptDeletes,
+    forgetPrompts, forgetPromptDirectories, transcriptDeletes,
     logsOpened: () => logsOpened,
     dispose: () => { manager.dispose(); store.dispose(); } };
 }
@@ -758,15 +770,82 @@ describe("session resume orchestration", () => {
     h.dispose();
   });
 
-  it("retains a new record with an unresolved config instead of deleting from the current profile", async () => {
+  it("forgets an unresolved session from the verified folder named in the confirmation", async () => {
+    const h = harness("supported", undefined, true);
+    const chosenFolder = path.resolve("chosen-claude-config");
+    const canonicalFolder = path.resolve("canonical-claude-config");
+    h.controls.selectedTranscriptDirectory = chosenFolder;
+    h.controls.verifiedTranscriptDirectories.set(chosenFolder, canonicalFolder);
+    await seed(h, { transcriptConfigDirectory: null });
+    await h.composerStore.saveDraft(composerSession(firstId));
+    const savedSnapshots: Array<readonly ResumableSessionSnapshot[]> = [];
+    const changes = h.store.onDidChangeSessions(sessions => savedSnapshots.push(sessions));
+
+    await h.controller.forgetSession(firstId);
+
+    assert.deepEqual(h.forgetPromptDirectories, [canonicalFolder]);
+    assert.deepEqual(h.transcriptDeletes, [{ uuid: firstId, directory: canonicalFolder }]);
+    assert.equal(savedSnapshots[0]?.[0]?.transcriptConfigDirectory, canonicalFolder);
+    assert.equal(savedSnapshots[0]?.[0]?.forgetPending, true);
+    assert.deepEqual(h.store.sessions, []);
+    assert.equal(h.composerStore.get(firstId), undefined);
+    changes.dispose();
+    h.dispose();
+  });
+
+  it("keeps an unresolved session when the folder picker is cancelled", async () => {
+    const h = harness("supported", undefined, true);
+    await seed(h, { transcriptConfigDirectory: null });
+    await h.composerStore.saveDraft(composerSession(firstId));
+
+    await h.controller.forgetSession(firstId);
+
+    assert.deepEqual(h.forgetPrompts, []);
+    assert.deepEqual(h.transcriptDeletes, []);
+    assert.deepEqual(h.errors, []);
+    assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, null);
+    assert.equal(h.composerStore.get(firstId)?.draft.text, "first draft");
+    h.dispose();
+  });
+
+  it("keeps an unresolved session when its verified folder is declined", async () => {
+    const h = harness("supported", undefined, true);
+    const chosenFolder = path.resolve("chosen-claude-config");
+    const canonicalFolder = path.resolve("canonical-claude-config");
+    h.controls.selectedTranscriptDirectory = chosenFolder;
+    h.controls.verifiedTranscriptDirectories.set(chosenFolder, canonicalFolder);
+    h.controls.confirmForget = false;
+    await seed(h, { transcriptConfigDirectory: null });
+    await h.composerStore.saveDraft(composerSession(firstId));
+
+    await h.controller.forgetSession(firstId);
+
+    assert.deepEqual(h.forgetPromptDirectories, [canonicalFolder]);
+    assert.deepEqual(h.transcriptDeletes, []);
+    assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, null);
+    assert.equal(h.store.sessions[0]?.forgetPending, undefined);
+    assert.equal(h.composerStore.get(firstId)?.draft.text, "first draft");
+    h.dispose();
+  });
+
+  it("retains an unresolved session after selecting the wrong folder and allows another selection", async () => {
     const h = harness();
+    const chosenFolder = path.resolve("chosen-claude-config");
+    const canonicalFolder = path.resolve("canonical-claude-config");
+    h.controls.selectedTranscriptDirectory = path.resolve("wrong-claude-config");
+    h.controls.verifiedTranscriptDirectories.set(chosenFolder, canonicalFolder);
     await seed(h, { transcriptConfigDirectory: null });
 
     await h.controller.forgetSession(firstId);
 
+    assert.deepEqual(h.forgetPrompts, []);
     assert.deepEqual(h.transcriptDeletes, []);
     assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, null);
     assert.match(h.errors[0]?.message ?? "", /location could not be verified/);
+    h.controls.selectedTranscriptDirectory = chosenFolder;
+    await h.controller.forgetSession(firstId);
+    assert.deepEqual(h.transcriptDeletes, [{ uuid: firstId, directory: canonicalFolder }]);
+    assert.deepEqual(h.store.sessions, []);
     h.dispose();
   });
 

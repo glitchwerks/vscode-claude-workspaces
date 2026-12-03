@@ -945,8 +945,8 @@ describe("session webview renderer", () => {
     harness.renderer.handleMessage({ type: "resumableSessionsChanged", sessions: [{ ...session, forgetOnly: true }] });
     const alternate = harness.document.querySelector<HTMLButtonElement>("button[data-resume-session-id]");
     assert.ok(alternate);
-    assert.match(alternate.getAttribute("aria-label") ?? "", /^Forget Saved/);
-    assert.equal(alternate.querySelector(".resume-session-time")?.textContent, "Transcript in another Claude profile");
+    assert.match(alternate.getAttribute("aria-label") ?? "", /^Forget Saved.*Transcript unavailable in this Claude profile/);
+    assert.equal(alternate.querySelector(".resume-session-time")?.textContent, "Transcript unavailable in this Claude profile");
     alternate.click();
     assert.deepEqual(harness.messages.at(-1), { type: "forgetSession", claudeSessionId });
     harness.renderer.dispose();

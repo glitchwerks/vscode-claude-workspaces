@@ -69,7 +69,9 @@ import { SessionManager } from "./sessions/sessionManager";
 import type { ManagedSessionSnapshot } from "./sessions/sessionTypes";
 import { ResumableSessionStore } from "./sessions/resumableSessionStore";
 import { checkConversationEligibility, claudeConfigDirectory } from "./sessions/conversationEligibility";
-import { deleteSessionTranscript, resolveClaudeTranscriptDirectory } from "./sessions/sessionTranscript";
+import {
+  canonicalTranscriptDirectory, deleteSessionTranscript, resolveClaudeTranscriptDirectory, verifySessionTranscript
+} from "./sessions/sessionTranscript";
 
 let activeCompanionRuntime: CompanionRuntime | undefined;
 let activeStopReplyCapture: StopReplyCapture | undefined;
@@ -147,6 +149,7 @@ export interface ExtensionActivationDependencies {
   readonly ptyFactory?: ManagedPtyFactory;
   readonly availability?: RootAvailability;
   readonly selectRoot?: (roots: readonly WorkspaceSetupRoot[]) => Promise<string | undefined>;
+  readonly pickTranscriptDirectory?: () => Promise<string | undefined>;
   readonly notifications?: ExtensionNotificationsApi;
   readonly lifecycle?: ExtensionLifecycleApi;
   readonly executable?: () => string | undefined;
@@ -467,13 +470,33 @@ export async function activateWithDependencies(
   const controller = new LaunchController({
     store,
     forgetComposerState:uuid=>composerRuntime.controller.forget(uuid),
-    confirmForgetSession: async (session) => {
+    confirmForgetSession: async (session, recoveredDirectory) => {
       const message = `Forget “${session.displayName}” and permanently delete its local Claude transcript?`;
-      const detail = `Session ${session.claudeSessionId}. Close this session in any other window or terminal first.`;
+      const sessionDetail = `Session ${session.claudeSessionId}. Close this session in any other window or terminal first.`;
+      const detail = recoveredDirectory === undefined
+        ? sessionDetail : `${sessionDetail}\n\nClaude configuration folder: ${recoveredDirectory}`;
       const action = "Forget and Delete";
       const choice = await (notifications.showModalWarningMessage?.(message, detail, action) ??
         notifications.showWarningMessage(`${message} ${detail}`, action));
       return choice === action;
+    },
+    pickTranscriptDirectory: dependencies.pickTranscriptDirectory ?? (async () => {
+      const [directory] = await vscode.window.showOpenDialog({
+        title: "Locate the Claude transcript",
+        openLabel: "Select Claude Config Folder",
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false
+      }) ?? [];
+      if (directory !== undefined && directory.scheme !== "file") {
+        throw new Error("The Claude configuration folder must be local.");
+      }
+      return directory?.fsPath;
+    }),
+    verifyTranscriptDirectory: async (uuid, directory) => {
+      const canonicalDirectory = await canonicalTranscriptDirectory(directory);
+      await verifySessionTranscript(uuid, canonicalDirectory);
+      return canonicalDirectory;
     },
     deleteTranscript: deleteSessionTranscript,
     resolveTranscriptDirectory: resolveClaudeTranscriptDirectory,

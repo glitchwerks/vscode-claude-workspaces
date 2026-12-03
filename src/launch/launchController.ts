@@ -20,7 +20,9 @@ type HookSettingsAdmission = { path: string | undefined; failure?: "unsupported"
 interface LaunchControllerDependencies {
   readonly store: ResumableSessionStore;
   readonly forgetComposerState?:(uuid:string)=>Promise<void>;
-  readonly confirmForgetSession: (session: ResumableSessionSnapshot) => Promise<boolean>;
+  readonly confirmForgetSession: (session: ResumableSessionSnapshot, recoveredDirectory?: string) => Promise<boolean>;
+  readonly pickTranscriptDirectory: () => Promise<string | undefined>;
+  readonly verifyTranscriptDirectory: (uuid: string, directory: string) => Promise<string>;
   readonly deleteTranscript: (uuid: string, configDirectory: string) => Promise<void>;
   readonly resolveTranscriptDirectory: (root: string, environment: NodeJS.ProcessEnv) => Promise<string | undefined>;
   readonly claudeCapabilities: Pick<ClaudeCapabilityProbe, "get">;
@@ -163,18 +165,29 @@ export class LaunchController {
     this.pendingForgets.add(claudeSessionId);
     let failureMessage = "Claude session could not be forgotten.";
     try {
-      if (!await this.dependencies.confirmForgetSession(stored) || this.isLive(claudeSessionId) ||
+      let recoveredDirectory: string | undefined;
+      if (stored.transcriptConfigDirectory === null) {
+        failureMessage = "The Claude configuration folder could not be opened. Choose Forget Session to retry.";
+        const selectedDirectory = await this.dependencies.pickTranscriptDirectory();
+        if (selectedDirectory === undefined) {
+          return;
+        }
+        failureMessage = "The Claude transcript location could not be verified in the selected folder. Choose Forget Session to try another folder.";
+        recoveredDirectory = await this.dependencies.verifyTranscriptDirectory(claudeSessionId, selectedDirectory);
+        failureMessage = "Claude session could not be forgotten.";
+      }
+      if (!await this.dependencies.confirmForgetSession(stored, recoveredDirectory) || this.isLive(claudeSessionId) ||
           !this.dependencies.store.sessions.some((session) => session.claudeSessionId === claudeSessionId)) {
         return;
       }
-      const configDirectory = stored.transcriptConfigDirectory === undefined
+      const configDirectory = recoveredDirectory ?? (stored.transcriptConfigDirectory === undefined
         ? await this.dependencies.resolveTranscriptDirectory(stored.rootPath, process.env)
-        : stored.transcriptConfigDirectory;
+        : stored.transcriptConfigDirectory);
       if (typeof configDirectory !== "string") {
         failureMessage = "The Claude transcript location could not be verified.";
         throw new Error(failureMessage);
       }
-      if (!stored.forgetPending) {
+      if (!stored.forgetPending || recoveredDirectory !== undefined) {
         // Persist the retry entry before an irreversible filesystem operation.
         await this.dependencies.store.updateExisting({
           ...stored, forgetPending: true, transcriptConfigDirectory: configDirectory

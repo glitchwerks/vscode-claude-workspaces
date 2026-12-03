@@ -3,7 +3,7 @@ import { link, mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { canonicalTranscriptDirectory, deleteSessionTranscript, resolveTranscriptPath } from "../../src/sessions/sessionTranscript";
+import { canonicalTranscriptDirectory, deleteSessionTranscript, resolveTranscriptPath, verifySessionTranscript } from "../../src/sessions/sessionTranscript";
 
 describe("session transcript deletion", () => {
   const id = "11111111-1111-4111-8111-111111111111";
@@ -39,11 +39,52 @@ describe("session transcript deletion", () => {
     await deleteSessionTranscript(id, directory);
   });
 
+  it("accepts an absent configuration entry beneath a reachable directory", async () => {
+    await deleteSessionTranscript(id, path.join(directory, "missing-config"));
+  });
+
+  it("rejects an absent configuration entry when its parent is unavailable", async () => {
+    const config = path.join(directory, "unavailable-volume", "missing-config");
+
+    await assert.rejects(deleteSessionTranscript(id, config), { message: "The Claude configuration directory could not be verified." });
+  });
+
+  it("rejects a dangling configuration redirect", async () => {
+    const config = path.join(directory, "redirected-config");
+    await symlink(path.join(directory, "missing-target"), config, "junction");
+
+    await assert.rejects(deleteSessionTranscript(id, config), { message: "The Claude configuration directory could not be verified." });
+  });
+
+  it("rejects an absent configuration entry beneath a linked parent", async () => {
+    const target = path.join(directory, "target");
+    const alias = path.join(directory, "aliased-parent");
+    await mkdir(target);
+    await symlink(target, alias, "junction");
+
+    await assert.rejects(deleteSessionTranscript(id, path.join(alias, "missing-config")), {
+      message: "The Claude configuration directory could not be verified."
+    });
+  });
+
+  it("verifies an existing transcript without deleting it", async () => {
+    const file = await fixture("project");
+
+    await verifySessionTranscript(id, directory);
+
+    assert.equal(await readFile(file, "utf8"), "transcript fixture");
+  });
+
+  it("requires an existing transcript when verifying a selected location", async () => {
+    await assert.rejects(verifySessionTranscript(id, directory), { message: "No matching Claude transcript was found." });
+  });
+
   it("leaves both matching files intact when two projects contain the same UUID", async () => {
     const first = await fixture("first");
     const second = await fixture("second");
 
     await assert.rejects(deleteSessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
+    await assert.rejects(verifySessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
 
     assert.equal(await readFile(first, "utf8"), "transcript fixture");
     assert.equal(await readFile(second, "utf8"), "transcript fixture");
@@ -58,6 +99,7 @@ describe("session transcript deletion", () => {
     await symlink(target, path.join(directory, "projects", "linked"), "junction");
 
     await assert.rejects(deleteSessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
+    await assert.rejects(verifySessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
 
     assert.equal(await readFile(transcript, "utf8"), "external fixture");
   });

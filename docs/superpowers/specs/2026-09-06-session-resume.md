@@ -14,7 +14,7 @@ Claude Code accepts a caller-supplied UUID through `--session-id` and resumes a 
 
 Claude session transcripts are local, are stored under the configured Claude data directory, and are subject to Claude's cleanup policy. The extension will therefore treat a persisted identifier as resumable metadata rather than proof that a transcript still exists. (https://code.claude.com/docs/en/sessions, fetched 2026-09-06)
 
-The extension will not inspect Claude's transcript directories. That preserves the issue's explicit boundary against adopting unrelated sessions and avoids coupling to the documented local storage layout. (#27; https://code.claude.com/docs/en/sessions, fetched 2026-09-06)
+The original resume implementation avoided inspecting Claude's transcript directories. That preserved the issue's boundary against adopting unrelated sessions and avoided coupling to the local storage layout. Later changes added the eligibility and deletion checks described below. (#27; #77; #274; https://code.claude.com/docs/en/sessions, fetched 2026-09-06)
 
 ## Data model and lifecycle
 
@@ -89,6 +89,8 @@ The host validates the UUID and rejects targets that are stale, unknown, or alre
 ## Confirmed per-session transcript deletion
 
 **Forget Session** from the resume menu or a failed-resume notification asks for explicit confirmation before deleting the selected inactive session's local Claude transcript. The extension looks for that saved UUID in the Claude data directory captured at launch. Legacy records use the current Claude configuration resolved from the saved launch directory. The host refuses unsafe or ambiguous matches and treats an already missing transcript as complete. Concurrent resume and forget operations for the same UUID are rejected. (#274; #77)
+
+When the recorded Claude directory could not be resolved at launch, the user selects a Claude configuration folder. The host verifies an unambiguous transcript with the saved UUID in that folder, then names the verified folder in the deletion confirmation. Cancellation or failed verification keeps the saved record available for another attempt. (#274; PR #276)
 
 The workspace records pending deletion before the filesystem operation. The host deletes the transcript, clears composer data, then removes the saved record. When filesystem or workspace cleanup fails, the saved row offers **Finish forgetting** after reload. A retry checks the same data directory and can finish after the transcript has already been removed. (#274)
 

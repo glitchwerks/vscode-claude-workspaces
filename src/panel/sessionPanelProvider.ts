@@ -559,7 +559,12 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       case "newInFolder":
         return () => this.dependencies.actions.newInFolder();
       case "resumeSession":
-        return () => this.dependencies.actions.resumeSession(message.claudeSessionId);
+        return () => {
+          const saved = this.resumableSessions.find((session) => session.claudeSessionId === message.claudeSessionId);
+          if (!saved?.forgetOnly && !saved?.forgetPending) {
+            return this.dependencies.actions.resumeSession(message.claudeSessionId);
+          }
+        };
       case "forgetSession":
         return () => this.dependencies.actions.forgetSession(message.claudeSessionId);
       case "forgetDraft":
@@ -928,6 +933,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       }
       if (result !== "absent") {
         eligible.push(session);
+      } else if (session.transcriptConfigDirectory === null) {
+        eligible.push({ ...session, forgetOnly: true });
       } else if (checkAlternate !== undefined && typeof session.transcriptConfigDirectory === "string") {
         const directory = session.transcriptConfigDirectory;
         const alternate = await checkEligibility(() => checkAlternate(session.claudeSessionId, directory));

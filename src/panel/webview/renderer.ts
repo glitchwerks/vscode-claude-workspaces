@@ -1147,10 +1147,13 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
       const exactLaunchTime = formatExactLaunchTime(session.lastLaunchedAt);
       const forgetAction = session.forgetPending || session.forgetOnly;
       const verb = session.forgetPending ? "Finish forgetting" : session.forgetOnly ? "Forget" : "Resume";
+      const unavailableProfile = "Transcript unavailable in this Claude profile";
       if (forgetAction) {
         button.dataset.forgetOnly = "true";
       }
-      button.setAttribute("aria-label", `${verb} ${session.displayName} from ${session.rootPath}. Last opened ${exactLaunchTime}.`);
+      const label = `${verb} ${session.displayName} from ${session.rootPath}. Last opened ${exactLaunchTime}.`;
+      button.setAttribute("aria-label",
+        session.forgetOnly && !session.forgetPending ? `${label} ${unavailableProfile}.` : label);
       button.title = `${session.displayName}\n${session.rootPath}\nLast opened ${exactLaunchTime}`;
 
       const name = dependencies.document.createElement("span");
@@ -1163,7 +1166,7 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
         status.textContent = `Last opened ${formatRelativeLaunchAge(session.lastLaunchedAt, now())}`;
         status.title = `Last opened ${exactLaunchTime}`;
       } else {
-        status.textContent = session.forgetPending ? "Finish forgetting" : "Transcript in another Claude profile";
+        status.textContent = session.forgetPending ? "Finish forgetting" : unavailableProfile;
       }
       const root = dependencies.document.createElement("span");
       root.className = "resume-session-root";

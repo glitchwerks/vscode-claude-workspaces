@@ -9,15 +9,48 @@ import { isCanonicalUuid } from "./resumableSessionValidation";
 // including no delete sharing. Node accepts the libuv flag as a numeric open flag.
 const WINDOWS_EXCLUSIVE_OPEN = 0x10000000;
 
+interface CheckedDirectory {
+  readonly path: string;
+  readonly identity: BigIntStats;
+}
+
 interface TranscriptTarget {
-  readonly project: string;
+  readonly config: CheckedDirectory;
+  readonly projects: CheckedDirectory;
+  readonly project: CheckedDirectory;
   readonly file: string;
-  readonly projectIdentity: BigIntStats;
   readonly fileIdentity: BigIntStats;
 }
 
 /** Deletes one unambiguous, regular transcript in the selected Claude data directory. */
 export async function deleteSessionTranscript(sessionId: string, configDirectory: string): Promise<void> {
+  const target = await findSessionTranscript(sessionId, configDirectory);
+  if (target === undefined) {
+    return;
+  }
+  // Windows cannot rename or replace a directory with an exclusive open handle.
+  // Hold the project path in place from the last identity checks through unlink.
+  const projectLock = process.platform === "win32" ? openSync(target.project.path, WINDOWS_EXCLUSIVE_OPEN) : undefined;
+  try {
+    assertTargetUnchanged(target, projectLock);
+    unlinkSync(target.file);
+  } finally {
+    if (projectLock !== undefined) {
+      closeSync(projectLock);
+    }
+  }
+}
+
+/** Verifies one existing, unambiguous regular transcript without reading or modifying it. */
+export async function verifySessionTranscript(sessionId: string, configDirectory: string): Promise<void> {
+  const target = await findSessionTranscript(sessionId, configDirectory);
+  if (target === undefined) {
+    throw new Error("No matching Claude transcript was found.");
+  }
+  assertTargetUnchanged(target);
+}
+
+async function findSessionTranscript(sessionId: string, configDirectory: string): Promise<TranscriptTarget | undefined> {
   if (!isCanonicalUuid(sessionId) || !isQualifiedPath(configDirectory, path)) {
     throw new Error("The Claude transcript location is invalid.");
   }
@@ -26,26 +59,35 @@ export async function deleteSessionTranscript(sessionId: string, configDirectory
   // replace the directory selected for deletion.
   const configRoot = await ifPresent(() => realpath(configDirectory));
   if (configRoot === undefined) {
-    return;
+    // A disconnected drive can report the same ENOENT as a missing directory.
+    await assertConfigEntryAbsent(configDirectory);
+    return undefined;
   }
   if (path.relative(configRoot, configDirectory) !== "") {
     throw new Error("The Claude configuration directory was redirected.");
   }
-  const projects = path.join(configRoot, "projects");
-  const projectsIdentity = await ifPresent(() => identity(projects));
+  const configIdentity = await identity(configRoot);
+  if (!configIdentity.isDirectory()) {
+    throw new Error("The Claude configuration directory could not be verified.");
+  }
+  const config = { path: configRoot, identity: configIdentity };
+  const projectsPath = path.join(configRoot, "projects");
+  const projectsIdentity = await ifPresent(() => identity(projectsPath));
   if (projectsIdentity === undefined) {
-    return;
+    assertDirectoryUnchanged(config);
+    return undefined;
   }
   if (!projectsIdentity.isDirectory()) {
     throw new Error("The Claude projects directory is unsafe.");
   }
+  const projects = { path: projectsPath, identity: projectsIdentity };
 
   let target: TranscriptTarget | undefined;
-  for (const entry of await readdir(projects, { withFileTypes: true })) {
+  for (const entry of await readdir(projectsPath, { withFileTypes: true })) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) {
       continue;
     }
-    const project = path.join(projects, entry.name);
+    const project = path.join(projectsPath, entry.name);
     const file = path.join(project, `${sessionId}.jsonl`);
     const fileIdentity = await ifPresent(() => identity(file));
     if (fileIdentity === undefined) {
@@ -58,32 +100,44 @@ export async function deleteSessionTranscript(sessionId: string, configDirectory
         !fileIdentity.isFile() || fileIdentity.nlink !== 1n) {
       throw new Error("The Claude transcript target is ambiguous or unsafe.");
     }
-    target = { project, file, projectIdentity, fileIdentity };
+    target = { config, projects, project: { path: project, identity: projectIdentity }, file, fileIdentity };
   }
 
   if (target === undefined) {
-    return;
+    assertDirectoryUnchanged(config);
+    assertDirectoryUnchanged(projects);
   }
-  // Windows cannot rename or replace a directory with an exclusive open handle.
-  // Hold the project path in place from the last identity checks through unlink.
-  const projectLock = process.platform === "win32" ? openSync(target.project, WINDOWS_EXCLUSIVE_OPEN) : undefined;
-  try {
-    const currentProjects = lstatSync(projects, { bigint: true });
-    const currentProject = lstatSync(target.project, { bigint: true });
-    const currentFile = lstatSync(target.file, { bigint: true });
-    if (!currentProjects.isDirectory() || !sameIdentity(projectsIdentity, currentProjects) ||
-        !currentProject.isDirectory() || !sameIdentity(target.projectIdentity, currentProject) ||
-        (projectLock !== undefined && !sameIdentity(currentProject, fstatSync(projectLock, { bigint: true }))) ||
-        !currentFile.isFile() || currentFile.nlink !== 1n || !sameIdentity(target.fileIdentity, currentFile) ||
-        currentFile.ctimeNs !== target.fileIdentity.ctimeNs) {
-      throw new Error("The Claude transcript path changed before deletion.");
-    }
+  return target;
+}
 
-    unlinkSync(target.file);
-  } finally {
-    if (projectLock !== undefined) {
-      closeSync(projectLock);
-    }
+async function assertConfigEntryAbsent(configDirectory: string): Promise<void> {
+  const parent = path.dirname(configDirectory);
+  const parentIdentity = await ifPresent(() => identity(parent));
+  const resolvedParent = await ifPresent(() => realpath(parent));
+  if (parent === configDirectory || !parentIdentity?.isDirectory() ||
+      resolvedParent === undefined || path.relative(resolvedParent, parent) !== "" ||
+      await ifPresent(() => identity(configDirectory)) !== undefined) {
+    throw new Error("The Claude configuration directory could not be verified.");
+  }
+  assertDirectoryUnchanged({ path: parent, identity: parentIdentity });
+}
+
+function assertTargetUnchanged(target: TranscriptTarget, projectLock?: number): void {
+  assertDirectoryUnchanged(target.config);
+  assertDirectoryUnchanged(target.projects);
+  assertDirectoryUnchanged(target.project);
+  const currentFile = lstatSync(target.file, { bigint: true });
+  if ((projectLock !== undefined && !sameIdentity(target.project.identity, fstatSync(projectLock, { bigint: true }))) ||
+      !currentFile.isFile() || currentFile.nlink !== 1n || !sameIdentity(target.fileIdentity, currentFile) ||
+      currentFile.ctimeNs !== target.fileIdentity.ctimeNs) {
+    throw new Error("The Claude transcript path changed during verification.");
+  }
+}
+
+function assertDirectoryUnchanged(directory: CheckedDirectory): void {
+  const current = lstatSync(directory.path, { bigint: true });
+  if (!current.isDirectory() || !sameIdentity(directory.identity, current)) {
+    throw new Error("The Claude transcript path changed during verification.");
   }
 }
 
