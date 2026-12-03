@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { link, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -10,7 +10,8 @@ describe("session transcript deletion", () => {
   let directory: string;
 
   beforeEach(async () => {
-    directory = await mkdtemp(path.join(tmpdir(), "claude-forget-"));
+    // Match the canonical path supplied by the host even when the OS temp root is an alias.
+    directory = await mkdtemp(path.join(await realpath(tmpdir()), "claude-forget-"));
   });
 
   afterEach(async () => {
@@ -42,7 +43,7 @@ describe("session transcript deletion", () => {
     const first = await fixture("first");
     const second = await fixture("second");
 
-    await assert.rejects(deleteSessionTranscript(id, directory));
+    await assert.rejects(deleteSessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
 
     assert.equal(await readFile(first, "utf8"), "transcript fixture");
     assert.equal(await readFile(second, "utf8"), "transcript fixture");
@@ -56,7 +57,7 @@ describe("session transcript deletion", () => {
     await mkdir(path.join(directory, "projects"));
     await symlink(target, path.join(directory, "projects", "linked"), "junction");
 
-    await assert.rejects(deleteSessionTranscript(id, directory));
+    await assert.rejects(deleteSessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
 
     assert.equal(await readFile(transcript, "utf8"), "external fixture");
   });
@@ -66,9 +67,9 @@ describe("session transcript deletion", () => {
     const alias = path.join(path.dirname(unrelated), `${id}.jsonl`);
     await link(unrelated, alias);
 
-    await assert.rejects(deleteSessionTranscript(id, directory));
-    await assert.rejects(deleteSessionTranscript(id, "relative-config"));
-    await assert.rejects(deleteSessionTranscript("../unrelated", directory));
+    await assert.rejects(deleteSessionTranscript(id, directory), { message: "The Claude transcript target is ambiguous or unsafe." });
+    await assert.rejects(deleteSessionTranscript(id, "relative-config"), { message: "The Claude transcript location is invalid." });
+    await assert.rejects(deleteSessionTranscript("../unrelated", directory), { message: "The Claude transcript location is invalid." });
 
     assert.equal(await readFile(unrelated, "utf8"), "transcript fixture");
     assert.equal(await readFile(alias, "utf8"), "transcript fixture");
@@ -108,7 +109,7 @@ describe("session transcript deletion", () => {
     await writeFile(other, "replacement fixture");
 
     await deleteSessionTranscript(id, pinned);
-    await assert.rejects(deleteSessionTranscript(id, alias));
+    await assert.rejects(deleteSessionTranscript(id, alias), { message: "The Claude configuration directory was redirected." });
     assert.equal(await readFile(other, "utf8"), "replacement fixture");
   });
 
