@@ -102,8 +102,10 @@ export class ResumableSessionStore implements vscode.Disposable {
     });
   }
 
-  /** Moves an existing resume entry to its new conversation without replacing another entry. */
-  replaceSessionId(previousId: string, nextId: string): Promise<"replaced" | "missing-source" | "destination-exists"> {
+  /** Moves an existing resume entry to its new conversation and optionally records its launch profile. */
+  replaceSessionId(
+    previousId: string, nextId: string, transcriptConfigDirectory?: string | null
+  ): Promise<"replaced" | "missing-source" | "destination-exists"> {
     return this.enqueue(async () => {
       if (this.currentSessions.some((session) => session.claudeSessionId === nextId)) {
         return "destination-exists";
@@ -112,7 +114,10 @@ export class ResumableSessionStore implements vscode.Disposable {
       if (source === undefined) {
         return "missing-source";
       }
-      const replacement = createSnapshot({ ...source, claudeSessionId: nextId });
+      const replacement = createSnapshot({
+        ...source, claudeSessionId: nextId,
+        ...(transcriptConfigDirectory === undefined ? {} : { transcriptConfigDirectory })
+      });
       await this.persist(this.currentSessions.map((session) => session === source ? replacement : session));
       return "replaced";
     });

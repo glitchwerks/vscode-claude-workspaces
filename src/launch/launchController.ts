@@ -55,6 +55,7 @@ export class LaunchController {
   }>();
   private readonly unsavedClearIds = new WeakMap<LaunchSpec, string>();
   private readonly unsavedInitialSessions = new WeakMap<LaunchSpec, ResumableSessionSnapshot>();
+  private readonly resumedTranscriptDirectories = new WeakMap<LaunchSpec, string | null>();
   private readonly hookSettingsWarnings = new Set<string>();
   private readonly completionReporterWarnings = new Map<string, Set<string>>();
   private readonly completionReporterSpecs = new WeakSet<LaunchSpec>();
@@ -162,8 +163,9 @@ export class LaunchController {
       return Promise.resolve(false);
     }
     const savedId = this.unsavedClearIds.get(spec) ?? previousId;
+    const resumedTranscriptDirectory = this.resumedTranscriptDirectories.get(spec);
     const replace = async () => {
-      const result = await this.dependencies.store.replaceSessionId(savedId, nextId);
+      const result = await this.dependencies.store.replaceSessionId(savedId, nextId, resumedTranscriptDirectory);
       const unsaved = this.unsavedInitialSessions.get(spec);
       if (result !== "missing-source" || unsaved === undefined) {
         return result;
@@ -333,10 +335,6 @@ export class LaunchController {
         this.reportResumeFailure(claudeSessionId, true);
         return;
       }
-      if (!this.dependencies.store.sessions.some((session) => session.claudeSessionId === claudeSessionId) ||
-          this.isLive(claudeSessionId)) {
-        return;
-      }
       const hooksSettings = await this.hooksSettingsPath(plan.executable, capabilities);
       const completionPluginPath = await this.completionPluginPath(plan.executable, hooksSettings, capabilities);
       const spec = planResumedClaudeSession(
@@ -345,6 +343,18 @@ export class LaunchController {
         hooksSettings.path,
         completionPluginPath
       );
+      const transcriptDirectory = await this.dependencies.resolveTranscriptDirectory(spec.cwd, spec.env) ?? null;
+      if (!this.hasCurrentRoot(stored)) {
+        this.reportResumeFailure(claudeSessionId, true);
+        return;
+      }
+      if (!this.dependencies.store.sessions.some((session) => session.claudeSessionId === claudeSessionId) ||
+          this.isLive(claudeSessionId)) {
+        return;
+      }
+      // Resume may launch in a different profile. A matched clear proves that the
+      // replacement conversation belongs there; the requested session stays pinned.
+      this.resumedTranscriptDirectories.set(spec, transcriptDirectory);
       if (completionPluginPath !== undefined) {
         this.completionReporterSpecs.add(spec);
       }

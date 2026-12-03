@@ -65,7 +65,7 @@ function harness(
     modResult: "no hooks module to load", versionOutput: "2.1.287 (Claude Code)",
     executableAfterSetup: undefined as string | undefined, sideloadBlocked: false, helpFailuresRemaining: 0,
     hooksSettingsPath: "C:/extension storage/attention-hooks.json" as string | undefined,
-    resolveTranscriptDirectory: async () => path.resolve("claude-config-test-fixture"),
+    resolveTranscriptDirectory: async (): Promise<string | undefined> => path.resolve("claude-config-test-fixture"),
     confirmForget: true,
     selectedTranscriptDirectory: undefined as string | undefined,
     verifiedTranscriptDirectories: new Map<string, string>(),
@@ -282,6 +282,77 @@ describe("session resume orchestration", () => {
       } finally {
         h.dispose();
       }
+    }
+  });
+
+  for (const [kind, originalDirectory] of [
+    ["stored", path.resolve("original-claude-config")],
+    ["legacy", undefined]
+  ] as const) {
+    it(`pins the resumed launch profile of a ${kind} session only after a matched clear`, async () => {
+      const h = harness();
+      const resumedDirectory = path.resolve("resumed-claude-config");
+      h.controls.resolveTranscriptDirectory = async () => {
+        assert.equal(h.ptys.spawnedSpecs.length, 0, "capture the launch profile before the PTY can clear");
+        return resumedDirectory;
+      };
+      try {
+        await seed(h, originalDirectory === undefined ? {} : { transcriptConfigDirectory: originalDirectory });
+        await h.controller.resumeSession(firstId);
+        assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, originalDirectory);
+
+        const live = h.manager.sessions[0]!;
+        assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), true);
+        const reloaded = new ResumableSessionStore(h.state, () => undefined);
+        assert.equal(reloaded.sessions[0]?.claudeSessionId, secondId);
+        assert.equal(reloaded.sessions[0]?.transcriptConfigDirectory, resumedDirectory);
+
+        h.controls.resolveTranscriptDirectory = async () => path.resolve("changed-claude-config");
+        h.ptys.ptys[0]!.emitExit({ exitCode: 0 });
+        await h.controller.forgetSession(secondId);
+        assert.equal(h.transcriptDeletes.length, 1);
+        assert.equal(h.transcriptDeletes[0]?.uuid, secondId);
+        assert.equal(h.transcriptDeletes[0]?.directory, resumedDirectory);
+      } finally {
+        h.dispose();
+      }
+    });
+  }
+
+  it("records a cleared transcript location as unverified when the resumed profile cannot be pinned", async () => {
+    const h = harness();
+    const originalDirectory = path.resolve("original-claude-config");
+    h.controls.resolveTranscriptDirectory = async () => undefined;
+    try {
+      await seed(h, { transcriptConfigDirectory: originalDirectory });
+      await h.controller.resumeSession(firstId);
+      assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, originalDirectory);
+
+      const live = h.manager.sessions[0]!;
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), true);
+      assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, null);
+
+      h.ptys.ptys[0]!.emitExit({ exitCode: 0 });
+      await h.controller.forgetSession(secondId);
+      assert.equal(h.transcriptDeletes.length, 0);
+      assert.equal(h.store.sessions[0]?.claudeSessionId, secondId);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("does not spawn if the saved entry disappears during resumed profile lookup", async () => {
+    const h = harness();
+    h.controls.resolveTranscriptDirectory = async () => {
+      await h.store.forget(firstId);
+      return path.resolve("resumed-claude-config");
+    };
+    try {
+      await seed(h);
+      await h.controller.resumeSession(firstId);
+      assert.equal(h.ptys.spawnedSpecs.length, 0);
+    } finally {
+      h.dispose();
     }
   });
 
@@ -1395,7 +1466,9 @@ describe("session resume orchestration", () => {
   for (const failure of ["spawn", "immediate exit"] as const) {
     it(`retains failed resume metadata and offers process recovery after ${failure}`, async () => {
       const h = harness();
-      await seed(h);
+      const originalDirectory = path.resolve("original-claude-config");
+      h.controls.resolveTranscriptDirectory = async () => path.resolve("resumed-claude-config");
+      await seed(h, { transcriptConfigDirectory: originalDirectory });
       const before = h.store.sessions;
       if (failure === "spawn") { h.ptys.spawnError = new Error("stale session"); }
       else {
@@ -1410,6 +1483,7 @@ describe("session resume orchestration", () => {
       await settle();
       assert.deepEqual(h.manager.sessions, []);
       assert.deepEqual(h.store.sessions, before);
+      assert.equal(h.store.sessions[0]?.transcriptConfigDirectory, originalDirectory);
       assert.deepEqual(h.errors[0]?.actions, ["Start New", "Forget Session", "Open Logs"]);
       assert.equal(h.errors.length, 1);
       h.dispose();
