@@ -3,7 +3,9 @@ import { link, mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { canonicalTranscriptDirectory, deleteSessionTranscript, resolveTranscriptPath, verifySessionTranscript } from "../../src/sessions/sessionTranscript";
+import {
+  canonicalTranscriptDirectory, deleteSessionTranscript, resolveClaudeTranscriptDirectory, resolveTranscriptPath, verifySessionTranscript
+} from "../../src/sessions/sessionTranscript";
 
 describe("session transcript deletion", () => {
   const id = "11111111-1111-4111-8111-111111111111";
@@ -65,6 +67,44 @@ describe("session transcript deletion", () => {
     await assert.rejects(deleteSessionTranscript(id, path.join(alias, "missing-config")), {
       message: "The Claude configuration directory could not be verified."
     });
+  });
+
+  it("pins a not-yet-created configuration entry to the canonical launch-time parent", async () => {
+    const parent = path.join(directory, "parent");
+    const alias = path.join(directory, "aliased-parent");
+    const config = path.join(alias, "missing-config");
+    await mkdir(parent);
+    await symlink(parent, alias, "junction");
+
+    const pinned = await resolveClaudeTranscriptDirectory(directory, { CLAUDE_CONFIG_DIR: config });
+    assert.ok(pinned);
+    await deleteSessionTranscript(id, pinned);
+
+    assert.equal(pinned, path.join(parent, "missing-config"));
+    await assert.rejects(verifySessionTranscript(id, pinned), { message: "No matching Claude transcript was found." });
+  });
+
+  it("retains the launch path of a dangling configuration redirect for verification", async () => {
+    const parent = path.join(directory, "parent");
+    const alias = path.join(directory, "aliased-parent");
+    const config = path.join(alias, "dangling-config");
+    await mkdir(parent);
+    await symlink(parent, alias, "junction");
+    await symlink(path.join(parent, "missing-target"), path.join(parent, "dangling-config"), "junction");
+
+    const pinned = await resolveClaudeTranscriptDirectory(directory, { CLAUDE_CONFIG_DIR: config });
+
+    assert.equal(pinned, config);
+    await assert.rejects(deleteSessionTranscript(id, pinned), { message: "The Claude configuration directory could not be verified." });
+  });
+
+  it("retains the launch path when the configuration parent is unavailable", async () => {
+    const config = path.join(directory, "unavailable-parent", "missing-config");
+
+    const pinned = await resolveClaudeTranscriptDirectory(directory, { CLAUDE_CONFIG_DIR: config });
+
+    assert.equal(pinned, config);
+    await assert.rejects(deleteSessionTranscript(id, pinned), { message: "The Claude configuration directory could not be verified." });
   });
 
   it("verifies an existing transcript without deleting it", async () => {

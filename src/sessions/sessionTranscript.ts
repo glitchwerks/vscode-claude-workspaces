@@ -158,9 +158,25 @@ export function resolveTranscriptPath(launchDirectory: string, configDirectory: 
   return paths.resolve(launchDirectory, configDirectory);
 }
 
-/** Pins existing config aliases before storing the selected directory. */
+/** Pins a config directory, or the verified parent of an absent config entry. */
 export async function canonicalTranscriptDirectory(directory: string): Promise<string> {
-  return await ifPresent(() => realpath(directory)) ?? directory;
+  const resolved = await ifPresent(() => realpath(directory));
+  if (resolved !== undefined) {
+    return resolved;
+  }
+
+  // lstat distinguishes a missing entry from a dangling link, which must stay unverified.
+  const parent = path.dirname(directory);
+  if (parent === directory || await ifPresent(() => identity(directory)) !== undefined) {
+    return directory;
+  }
+  const resolvedParent = await ifPresent(() => realpath(parent));
+  if (resolvedParent === undefined) {
+    return directory;
+  }
+  const candidate = path.join(resolvedParent, path.basename(directory));
+  await assertConfigEntryAbsent(candidate);
+  return candidate;
 }
 
 /** Records the closest verified location without using a different profile on failure. */
