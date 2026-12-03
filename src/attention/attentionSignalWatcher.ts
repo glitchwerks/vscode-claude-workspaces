@@ -2,6 +2,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { attentionDiagnosticId, type AttentionDiagnosticRecord, type AttentionDiagnosticEvent } from "./attentionDiagnostics";
+import { isCanonicalUuid } from "../sessions/resumableSessionValidation";
 
 import type {
   ManagedSessionSnapshot,
@@ -24,6 +25,7 @@ export interface AttentionSignal {
   readonly completionReporterReady?: boolean;
   readonly completionReason?: "answer" | "aborted" | "refusal" | "error";
   readonly isAborted?: boolean;
+  readonly clearLifecycle?: true;
   readonly createdAt: string;
 }
 
@@ -47,10 +49,14 @@ export interface AttentionSessionRegistry {
 }
 
 export interface AttentionSignalProcessor {
-  process(value: unknown): "applied" | "ignored";
+  process(value: unknown): SignalOutcome;
+  processQueuedSignal?(value: unknown): SignalOutcome | Promise<SignalOutcome>;
   promptSubmitted(sessionId: string): "applied" | "ignored";
   dispose(): void;
 }
+
+type SignalOutcome = "applied" | "ignored";
+type SessionClearHandler = (managedId: string, previousId: string, nextId: string) => Promise<boolean>;
 
 /** Correlates validated hook signals and owns per-session waiting-stage state. */
 export function createAttentionSignalProcessor(
@@ -59,9 +65,12 @@ export function createAttentionSignalProcessor(
   isSessionViewed: (sessionId: string) => boolean = () => false,
   onReporterUnavailable?: (sessionId: string) => void,
   onDiagnostic?: (record: AttentionDiagnosticRecord) => void,
-  isDiagnosticEnabled: () => boolean = () => true
+  isDiagnosticEnabled: () => boolean = () => true,
+  onSessionCleared?: SessionClearHandler
 ): AttentionSignalProcessor {
-  return new OwnedAttentionSignalProcessor(manager, onStageTransition, isSessionViewed, onReporterUnavailable, onDiagnostic, isDiagnosticEnabled);
+  return new OwnedAttentionSignalProcessor(
+    manager, onStageTransition, isSessionViewed, onReporterUnavailable, onDiagnostic, isDiagnosticEnabled, onSessionCleared
+  );
 }
 
 class OwnedAttentionSignalProcessor implements AttentionSignalProcessor {
@@ -69,6 +78,7 @@ class OwnedAttentionSignalProcessor implements AttentionSignalProcessor {
   private readonly activeAgents = new Map<string, Map<string, string | undefined>>();
   private readonly parentActivities = new Map<string, SessionAttentionState["activity"]>();
   private readonly reportedUnavailable = new Set<string>();
+  private readonly pendingClearEnds = new Map<string, AttentionSignal>();
   private readonly sessionSubscription: { dispose(): void };
   private disposed = false;
 
@@ -78,7 +88,8 @@ class OwnedAttentionSignalProcessor implements AttentionSignalProcessor {
     private readonly isSessionViewed: (sessionId: string) => boolean,
     private readonly onReporterUnavailable: ((sessionId: string) => void) | undefined,
     private readonly onDiagnostic: ((record: AttentionDiagnosticRecord) => void) | undefined,
-    private readonly isDiagnosticEnabled: () => boolean
+    private readonly isDiagnosticEnabled: () => boolean,
+    private readonly onSessionCleared: SessionClearHandler | undefined
   ) {
     this.sessionSubscription = manager.onDidChangeSessions((sessions) => {
       const liveIds = new Set(sessions.map(({ id }) => id));
@@ -92,6 +103,11 @@ class OwnedAttentionSignalProcessor implements AttentionSignalProcessor {
           this.closeStage(sessionId, "session-removed");
         }
       }
+      for (const sessionId of this.pendingClearEnds.keys()) {
+        if (!liveIds.has(sessionId)) {
+          this.pendingClearEnds.delete(sessionId);
+        }
+      }
       for (const sessionId of this.parentActivities.keys()) {
         if (!liveIds.has(sessionId)) {
           this.parentActivities.delete(sessionId);
@@ -101,21 +117,47 @@ class OwnedAttentionSignalProcessor implements AttentionSignalProcessor {
     });
   }
 
-  process(value: unknown): "applied" | "ignored" {
-    if (!this.diagnosticEnabled()) { return this.applySignal(value); }
-    const signal = parseAttentionSignal(value);
-    return this.diagnose(signal, signal?.managedSessionId, () => this.applySignal(value));
+  process(value: unknown): SignalOutcome {
+    return this.processSignal(parseAttentionSignal(value));
   }
 
-  private applySignal(value: unknown): "applied" | "ignored" {
-    if (this.disposed) {
+  processQueuedSignal(value: unknown): SignalOutcome | Promise<SignalOutcome> {
+    const signal = parseAttentionSignal(value);
+    if (signal?.hookEventName === "SessionStart" && signal.clearLifecycle === true) {
+      return this.applyClearStart(signal);
+    }
+    return this.processSignal(signal);
+  }
+
+  private processSignal(signal: AttentionSignal | undefined): SignalOutcome {
+    if (!this.diagnosticEnabled()) { return this.applySignal(signal); }
+    return this.diagnose(signal, signal?.managedSessionId, () => this.applySignal(signal));
+  }
+
+  private applyClearStart(signal: AttentionSignal): SignalOutcome | Promise<SignalOutcome> {
+    const previous = this.pendingClearEnds.get(signal.managedSessionId);
+    if (previous === undefined || this.onSessionCleared === undefined ||
+        !isCanonicalUuid(signal.claudeSessionId) || Date.parse(signal.createdAt) < Date.parse(previous.createdAt)) {
       return "ignored";
     }
-    const signal = parseAttentionSignal(value);
-    if (signal === undefined) {
+    this.pendingClearEnds.delete(signal.managedSessionId);
+    return this.onSessionCleared(signal.managedSessionId, previous.claudeSessionId, signal.claudeSessionId)
+      .then((updated) => updated ? "applied" : "ignored");
+  }
+
+  private applySignal(signal: AttentionSignal | undefined): SignalOutcome {
+    if (this.disposed || signal === undefined) {
       return "ignored";
     }
     const session = this.manager.sessions.find(({ id }) => id === signal.managedSessionId);
+    // Only the known conversation's end can authorize an identity-changing start.
+    if (this.onSessionCleared !== undefined && signal.hookEventName === "SessionEnd" &&
+        session?.claudeSessionId === signal.claudeSessionId && session.state !== "starting") {
+      this.pendingClearEnds.delete(session.id);
+      if (signal.clearLifecycle === true) {
+        this.pendingClearEnds.set(session.id, signal);
+      }
+    }
     if (
       session === undefined ||
       session.state !== "running" ||
@@ -228,6 +270,7 @@ class OwnedAttentionSignalProcessor implements AttentionSignalProcessor {
     this.activeAgents.clear();
     this.parentActivities.clear();
     this.reportedUnavailable.clear();
+    this.pendingClearEnds.clear();
   }
 
   private closeStage(
@@ -372,7 +415,10 @@ async function ingestActiveAttentionSignals(
       break;
     }
     try {
-      if (processor.process(queued.value) === "applied") {
+      const outcome = processor.processQueuedSignal === undefined
+        ? processor.process(queued.value)
+        : await processor.processQueuedSignal(queued.value);
+      if (outcome === "applied") {
         applied += 1;
       }
     } catch {
@@ -389,7 +435,7 @@ export async function startAttentionChannelWatcher(
   channelPath: string,
   processor: AttentionSignalProcessor,
   onError?: () => void
-): Promise<{ dispose(): void }> {
+): Promise<{ flush(): Promise<void>; dispose(): void }> {
   const watcher = new OwnedAttentionChannelWatcher(channelPath, processor, onError);
   await watcher.start();
   return watcher;
@@ -399,6 +445,7 @@ class OwnedAttentionChannelWatcher {
   private readonly watcher: FSWatcher;
   private readonly reconciliationTimer: ReturnType<typeof setInterval>;
   private initialIngestion: Promise<number | void> | undefined;
+  private readonly nextScanWaiters: Array<() => void> = [];
   private ingesting = false;
   private ingestionRequested = false;
   private disposed = false;
@@ -423,11 +470,23 @@ class OwnedAttentionChannelWatcher {
     await this.initialIngestion;
   }
 
+  /** Processes already-published signals before an owned session is terminated. */
+  flush(): Promise<void> {
+    if (this.disposed) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.nextScanWaiters.push(resolve);
+      this.scheduleIngestion();
+    });
+  }
+
   dispose(): void {
     if (this.disposed) {
       return;
     }
     this.disposed = true;
+    this.nextScanWaiters.splice(0).forEach((resolve) => resolve());
     clearInterval(this.reconciliationTimer);
     this.watcher.close();
   }
@@ -448,12 +507,14 @@ class OwnedAttentionChannelWatcher {
     try {
       while (this.ingestionRequested && !this.disposed) {
         this.ingestionRequested = false;
+        const scanWaiters = this.nextScanWaiters.splice(0);
         const ingestion = ingestActiveAttentionSignals(
           this.channelPath, this.processor, () => !this.disposed
         ).catch(() => this.reportError());
         // Activation needs the first pass, not quiescence under recurring wakeups.
         this.initialIngestion ??= ingestion;
         await ingestion;
+        scanWaiters.forEach((resolve) => resolve());
       }
     } finally {
       this.ingesting = false;
@@ -487,6 +548,8 @@ function parseAttentionSignal(value: unknown): AttentionSignal | undefined {
       (typeof candidate.agentGeneration !== "string" || candidate.agentGeneration.length === 0 ||
         candidate.agentGeneration.length > 128 || /[^A-Za-z0-9.-]/u.test(candidate.agentGeneration))) ||
     (candidate.completionReporterReady !== undefined && typeof candidate.completionReporterReady !== "boolean") ||
+    (candidate.clearLifecycle !== undefined && (candidate.clearLifecycle !== true ||
+      (candidate.hookEventName !== "SessionStart" && candidate.hookEventName !== "SessionEnd"))) ||
     (candidate.hookEventName === "TurnComplete" &&
       (candidate.completionReporterReady !== true ||
         !["answer", "aborted", "refusal", "error"].includes(String(candidate.completionReason)) ||
@@ -502,6 +565,7 @@ function parseAttentionSignal(value: unknown): AttentionSignal | undefined {
     hookEventName: candidate.hookEventName,
     notificationType: candidate.notificationType,
     createdAt: candidate.createdAt,
+    ...(candidate.clearLifecycle === true ? { clearLifecycle: true as const } : {}),
     ...(candidate.agentId === undefined ? {} : { agentId: candidate.agentId as string }),
     ...(candidate.agentGeneration === undefined ? {} : { agentGeneration: candidate.agentGeneration as string }),
     ...(candidate.completionReporterReady === undefined ? {} : {

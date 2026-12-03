@@ -18,6 +18,7 @@ import type {
 export interface SessionManagerDependencies {
   readonly prepareLaunch?: (spec:LaunchSpec,session:ManagedSessionSnapshot)=>Promise<LaunchSpec>;
   readonly beforeTerminate?: ()=>Promise<void>;
+  readonly flushSessionSignals?: (session: ManagedSessionSnapshot, spec: LaunchSpec) => Promise<void> | undefined;
   readonly terminalDiagnostics?: TerminalDiagnosticCapture;
   readonly diagnosticNow?: () => number;
   readonly ptyFactory: ManagedPtyFactory;
@@ -41,7 +42,6 @@ export interface ManagedSessionLaunchOptions {
 
 interface SessionRecord {
   readonly id: SessionId;
-  readonly claudeSessionId: string | null;
   readonly spec: LaunchSpec;
   readonly notifyOnUnexpectedExit: boolean;
   readonly launchedImportIds: readonly string[];
@@ -54,6 +54,7 @@ interface SessionRecord {
   readonly pendingInput: string[];
   pendingResize: { readonly columns: number; readonly rows: number } | undefined;
   reachedRunning: boolean;
+  exitSignalsFlushed?: boolean;
 }
 
 /** Owns live PTYs while exposing immutable session state to presentation code. */
@@ -107,7 +108,6 @@ export class SessionManager implements vscode.Disposable {
       : injectedDisplayName;
     const record: SessionRecord = {
       id,
-      claudeSessionId,
       spec,
       notifyOnUnexpectedExit: options?.notifyOnUnexpectedExit ?? false,
       launchedImportIds,
@@ -310,7 +310,14 @@ export class SessionManager implements vscode.Disposable {
     if (record.closeOperation !== undefined) {
       return record.closeOperation;
     }
-    const terminate=()=>record.pty?.terminate() ?? Promise.resolve();
+    const terminatePty = (): Promise<void> => {
+      record.exitSignalsFlushed = true;
+      return record.pty?.terminate() ?? Promise.resolve();
+    };
+    const terminate = (): Promise<void> => {
+      const flush = this.dependencies.flushSessionSignals?.(record.snapshot, record.spec);
+      return flush === undefined ? terminatePty() : flush.then(terminatePty, terminatePty);
+    };
     const ending=this.dependencies.beforeTerminate===undefined ? terminate()
       : Promise.resolve().then(()=>this.dependencies.beforeTerminate!()).catch(()=>undefined).then(terminate);
     const operation = ending
@@ -411,6 +418,19 @@ export class SessionManager implements vscode.Disposable {
     this.publishSessions();
   }
 
+  /** Publishes a new Claude conversation identity for the same owned PTY. */
+  replaceClaudeSessionId(id: SessionId, previousId: string, nextId: string): void {
+    const record = this.records.find((candidate) => candidate.id === id);
+    if (record === undefined || record.snapshot.claudeSessionId !== previousId) {
+      return;
+    }
+    record.snapshot = createSnapshot({
+      ...record.snapshot, claudeSessionId: nextId, activity: "idle",
+      hasUnreadResponse: false, activeAgentCount: 0
+    });
+    this.publishSessions();
+  }
+
   /** Atomically replaces the activity and unread-response state of one live session. */
   setAttention(id: SessionId, attention: SessionAttentionState): void {
     const record = this.records.find((candidate) => candidate.id === id);
@@ -459,8 +479,7 @@ export class SessionManager implements vscode.Disposable {
     record: SessionRecord,
     event: { readonly exitCode: number; readonly signal?: number }
   ): void {
-    const index = this.records.indexOf(record);
-    if (index < 0) {
+    if (!this.records.includes(record)) {
       return;
     }
     this.dependencies.logger.processExit(record.id, event.exitCode, event.signal);
@@ -469,20 +488,38 @@ export class SessionManager implements vscode.Disposable {
       (event.signal !== undefined && event.signal !== 0);
     const shouldNotify = !this.terminal && record.snapshot.state !== "closing" &&
       exitedAbnormally && (exitedBeforeRunning || record.notifyOnUnexpectedExit);
-    this.removeRecord(record, index);
-    if (shouldNotify) {
-      this.dependencies.notifications.notify({
-        kind: exitedBeforeRunning ? "immediate-nonzero-exit" : "unexpected-nonzero-exit",
-        sessionId: record.id,
-        spec: record.spec,
-        exitCode: event.exitCode,
-        ...(event.signal === undefined ? {} : { signal: event.signal })
-      });
+    const finish = (): void => {
+      if (!this.records.includes(record)) {
+        return;
+      }
+      this.removeRecord(record);
+      if (shouldNotify && !this.terminal) {
+        this.dependencies.notifications.notify({
+          kind: exitedBeforeRunning ? "immediate-nonzero-exit" : "unexpected-nonzero-exit",
+          sessionId: record.id,
+          spec: record.spec,
+          exitCode: event.exitCode,
+          ...(event.signal === undefined ? {} : { signal: event.signal })
+        });
+      }
+    };
+    const flush = !exitedBeforeRunning && !record.exitSignalsFlushed
+      ? this.dependencies.flushSessionSignals?.(record.snapshot, record.spec) : undefined;
+    if (flush === undefined) {
+      finish();
+      return;
     }
+    // The PTY is gone, but queued hooks can still identify the final conversation.
+    this.disposeRecord(record);
+    if (record.snapshot.state !== "closing") {
+      record.snapshot = createSnapshot({ ...record.snapshot, state: "closing", hasUnreadResponse: false });
+      this.publishSessions();
+    }
+    void flush.then(finish, finish);
   }
 
-  private removeRecord(record: SessionRecord, knownIndex?: number): void {
-    const index = knownIndex ?? this.records.indexOf(record);
+  private removeRecord(record: SessionRecord): void {
+    const index = this.records.indexOf(record);
     if (index < 0) {
       return;
     }

@@ -171,6 +171,38 @@ function reporterExpected(h: ReturnType<typeof harness>, sessionId: string): boo
 }
 
 describe("session resume orchestration", () => {
+  it("preserves the live Claude identity and saves the next clear when workspace storage recovers", async () => {
+    const h = harness();
+    try {
+      await h.controller.launch({ rootMode: "default" });
+      const live = h.manager.sessions[0]!;
+      const update = h.state.update.bind(h.state);
+      let unavailableWrites = 2;
+      h.state.update = async (key, value) => {
+        if (key === "claudeWorkspaces.resumableSessions" && unavailableWrites > 0) {
+          unavailableWrites -= 1;
+          throw new Error("workspace storage unavailable");
+        }
+        await update(key, value);
+      };
+
+      assert.equal(await h.controller.recordSessionClear(live.id, firstId, secondId), false);
+      assert.equal(h.manager.sessions[0]?.claudeSessionId, secondId);
+      assert.equal(h.store.sessions[0]?.claudeSessionId, firstId);
+      await h.controller.resumeSession(firstId);
+      assert.equal(h.ptys.spawnedSpecs.length, 1, "the saved key still belongs to the live managed session");
+
+      await h.controller.renameSession(live.id, "Renamed during recovery");
+      const latestId = "33333333-3333-4333-8333-333333333333";
+      assert.equal(await h.controller.recordSessionClear(live.id, secondId, latestId), true);
+      assert.deepEqual(h.store.sessions.map(({ claudeSessionId, displayName }) => ({ claudeSessionId, displayName })), [
+        { claudeSessionId: latestId, displayName: "Renamed during recovery" }
+      ]);
+    } finally {
+      h.dispose();
+    }
+  });
+
   const restore=(controller:LaunchController,source:SavedComposerSession)=>(controller as LaunchController & {
     launchDraftRestore(source:SavedComposerSession):Promise<ManagedSessionSnapshot|undefined>
   }).launchDraftRestore(source);

@@ -65,7 +65,7 @@ export class OutputLogger implements vscode.Disposable, SessionLifecycleLogger {
   }
 
   persistenceWrite(
-    operation: "create" | "resume" | "rename" | "forget",
+    operation: "create" | "resume" | "rename" | "forget" | "clear",
     outcome: "success" | "failed",
     sessionId: string
   ): void {

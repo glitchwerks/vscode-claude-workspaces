@@ -87,6 +87,19 @@ export class ResumableSessionStore implements vscode.Disposable {
     });
   }
 
+  /** Moves an existing resume entry to its new conversation without replacing another entry. */
+  replaceSessionId(previousId: string, nextId: string): Promise<boolean> {
+    return this.enqueue(async () => {
+      const source = this.currentSessions.find((session) => session.claudeSessionId === previousId);
+      if (source === undefined || this.currentSessions.some((session) => session.claudeSessionId === nextId)) {
+        return false;
+      }
+      const replacement = createSnapshot({ ...source, claudeSessionId: nextId });
+      await this.persist(this.currentSessions.map((session) => session === source ? replacement : session));
+      return true;
+    });
+  }
+
   /** Renames an existing snapshot, ignoring blank, unchanged, and unknown session ids. */
   rename(claudeSessionId: string, displayName: string): Promise<void> {
     return this.enqueue(async () => {
@@ -130,9 +143,9 @@ export class ResumableSessionStore implements vscode.Disposable {
   }
 
   /** Queues a mutation so each operation reads the result of every preceding write. */
-  private enqueue(operation: () => Promise<void>): Promise<void> {
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const operationResult = this.writeChain.then(operation);
-    this.writeChain = operationResult.catch(() => undefined);
+    this.writeChain = operationResult.then(() => undefined, () => undefined);
     return operationResult;
   }
 

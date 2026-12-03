@@ -65,6 +65,34 @@ function snapshot(
 }
 
 describe("ResumableSessionStore", () => {
+  it("preserves both records when a clear targets an already saved UUID", async () => {
+    const memento = new SessionMemento();
+    const original = snapshot(firstId);
+    const other = snapshot(secondId, { displayName: "Other session" });
+    const store = new ResumableSessionStore(memento, () => undefined);
+    await store.upsert(original);
+    await store.upsert(other);
+
+    assert.equal(await store.replaceSessionId(firstId, secondId), false);
+    assert.deepEqual(store.sessions, [original, other]);
+    assert.equal(memento.updates.length, 2);
+  });
+
+  it("retains the previous UUID after a failed write and permits a later replacement", async () => {
+    const memento = new SessionMemento();
+    const store = new ResumableSessionStore(memento, () => undefined);
+    const original = snapshot(firstId);
+    await store.upsert(original);
+    memento.failNextUpdate(new Error("storage unavailable"));
+
+    await assert.rejects(store.replaceSessionId(firstId, secondId), /storage unavailable/u);
+    assert.deepEqual(store.sessions, [original]);
+    assert.equal(await store.replaceSessionId(firstId, thirdId), true);
+    assert.deepEqual(new ResumableSessionStore(memento, () => undefined).sessions, [
+      { ...original, claudeSessionId: thirdId }
+    ]);
+  });
+
   it("conditionally updates a session created by an earlier queued mutation", async () => {
     const memento = new SessionMemento(undefined, true);
     const store = new ResumableSessionStore(memento, () => undefined);
