@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { renameSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ResumableSessionStore } from "../../src/sessions/resumableSessionStore";
@@ -927,26 +927,121 @@ describe("managed lifecycle", () => {
     }
   });
 
-  it("persists an explicit saved-session Forget across reactivation", async () => {
+  it("deletes the confirmed transcript in its launch-time config directory across reactivation", async () => {
     const h = resumeLifecycleHarness();
+    const directory = await mkdtemp(path.join(tmpdir(), "claude-forget-lifecycle-"));
+    const priorDirectory = process.env.CLAUDE_CONFIG_DIR;
+    const originalConfig = path.join(directory, "original");
+    const replacementConfig = path.join(directory, "replacement");
+    const transcriptPath = (config: string) => path.join(config, "projects", "alpha", `${h.claudeSessionId}.jsonl`);
+    const originalTranscript = transcriptPath(originalConfig);
+    const replacementTranscript = transcriptPath(replacementConfig);
+    const confirmation: string[] = [];
+    const dependencies = { ...h.dependencies, notifications: {
+      ...h.dependencies.notifications,
+      showModalWarningMessage: async (message: string, detail: string, action: string) => {
+        confirmation.push(message, detail, action);
+        return action;
+      }
+    } };
     try {
-      const first = await activateWithDependencies(h.createContext(), h.dependencies);
+      for (const file of [originalTranscript, replacementTranscript]) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, "disposable transcript fixture");
+      }
+      process.env.CLAUDE_CONFIG_DIR = originalConfig;
+      const first = await activateWithDependencies(h.createContext(), dependencies);
       await h.commands.run(commandIds.newSession);
       assert.equal(first.resumableSessions.sessions[0]?.claudeSessionId, h.claudeSessionId);
       await deactivate();
       h.contexts[0]!.subscriptions.forEach((subscription) => subscription.dispose());
 
-      const second = await activateWithDependencies(h.createContext(), h.dependencies);
+      process.env.CLAUDE_CONFIG_DIR = replacementConfig;
+      const second = await activateWithDependencies(h.createContext(), dependencies);
       await second.launchController.forgetSession(h.claudeSessionId);
+      assert.match(confirmation[0] ?? "", /permanently delete its local Claude transcript/);
+      assert.ok(confirmation[1]?.includes(h.claudeSessionId));
+      await assert.rejects(access(originalTranscript), { code: "ENOENT" });
+      assert.equal(await readFile(replacementTranscript, "utf8"), "disposable transcript fixture");
       assert.deepEqual(second.resumableSessions.sessions, []);
       await deactivate();
       h.contexts[1]!.subscriptions.forEach((subscription) => subscription.dispose());
 
-      const third = await activateWithDependencies(h.createContext(), h.dependencies);
+      const third = await activateWithDependencies(h.createContext(), dependencies);
       assert.deepEqual(third.resumableSessions.sessions, []);
     } finally {
       await deactivate();
       h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
+      if (priorDirectory === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR;
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = priorDirectory;
+      }
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers an unresolved transcript through the confirmed canonical Claude folder", async () => {
+    const h = resumeLifecycleHarness();
+    const directory = await mkdtemp(path.join(tmpdir(), "claude-forget-recovery-"));
+    const priorDirectory = process.env.CLAUDE_CONFIG_DIR;
+    const selectedConfig = path.join(directory, "selected");
+    const currentConfig = path.join(directory, "current");
+    const selectedAlias = path.join(directory, "selected-alias");
+    const selectedProject = path.join(selectedConfig, "projects", "fixture");
+    const currentProject = path.join(currentConfig, "projects", "fixture");
+    const selectedTranscript = path.join(selectedProject, `${h.claudeSessionId}.jsonl`);
+    const currentTranscript = path.join(currentProject, `${h.claudeSessionId}.jsonl`);
+    const unrelatedTranscript = path.join(selectedProject, "22222222-2222-4222-8222-222222222222.jsonl");
+    const confirmationDetails: string[] = [];
+    try {
+      await mkdir(selectedProject, { recursive: true });
+      await mkdir(currentProject, { recursive: true });
+      await writeFile(selectedTranscript, "selected transcript");
+      await writeFile(currentTranscript, "transcript in the current profile");
+      await writeFile(unrelatedTranscript, "unrelated transcript");
+      await symlink(selectedConfig, selectedAlias, process.platform === "win32" ? "junction" : "dir");
+      process.env.CLAUDE_CONFIG_DIR = currentConfig;
+      const runtime = await activateWithDependencies(h.createContext(), {
+        ...h.dependencies,
+        pickTranscriptDirectory: async () => selectedAlias,
+        notifications: {
+          ...h.dependencies.notifications,
+          showModalWarningMessage: async (_message, detail, action) => {
+            confirmationDetails.push(detail);
+            await access(selectedTranscript);
+            return action;
+          }
+        }
+      });
+      await runtime.resumableSessions.upsert({
+        claudeSessionId: h.claudeSessionId,
+        displayName: "Saved work",
+        rootId: "file:///saved-root",
+        rootLabel: "Saved root",
+        rootPath: directory,
+        createdAt: "2026-09-06T10:00:00.000Z",
+        lastLaunchedAt: "2026-09-06T10:00:00.000Z",
+        transcriptConfigDirectory: null
+      });
+
+      await runtime.launchController.forgetSession(h.claudeSessionId);
+
+      assert.equal(confirmationDetails.length, 1);
+      assert.ok(confirmationDetails[0]?.endsWith(await realpath(selectedConfig)));
+      await assert.rejects(access(selectedTranscript), { code: "ENOENT" });
+      assert.equal(await readFile(currentTranscript, "utf8"), "transcript in the current profile");
+      assert.equal(await readFile(unrelatedTranscript, "utf8"), "unrelated transcript");
+      assert.deepEqual(runtime.resumableSessions.sessions, []);
+    } finally {
+      await deactivate();
+      h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
+      if (priorDirectory === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR;
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = priorDirectory;
+      }
+      await rm(directory, { recursive: true, force: true });
     }
   });
 

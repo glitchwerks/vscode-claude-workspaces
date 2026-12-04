@@ -60,7 +60,9 @@ frontend, backend, and documentation.
 
 Switch between live sessions from the tab strip or **Sessions** picker. Open
 **Actions → Resume Session…** to search saved conversations by name or launch
-folder. **Configure** opens workspace settings from the top bar.
+folder. Use the row’s **Forget Session** action to delete its local Claude
+transcript after confirmation. **Configure** opens workspace settings from the
+top bar.
 
 ![Earlier stable layout showing named live sessions and saved conversations](https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/ef5fd48f4b676881a8730afbf8e583e70565ca11/media/screenshots/session-tabs.png)
 

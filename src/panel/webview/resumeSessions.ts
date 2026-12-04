@@ -1,9 +1,9 @@
-import type { ResumableSessionSnapshot } from "../../sessions/resumableSessionStore";
+import type { ResumableSessionView } from "../protocol";
 
 export function filterResumableSessions(
-  sessions: readonly ResumableSessionSnapshot[],
+  sessions: readonly ResumableSessionView[],
   query: string
-): ResumableSessionSnapshot[] {
+): ResumableSessionView[] {
   const search = normalize(query.trim());
   return sessions.filter(session => [session.displayName, session.rootLabel, session.rootPath]
     .some(value => normalize(value).includes(search)))

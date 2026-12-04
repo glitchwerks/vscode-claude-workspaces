@@ -528,6 +528,10 @@ describe("session webview renderer", () => {
     h.renderer.handleMessage({type:"composerRecoveryPage",documentId,requestId:next.requestId,page:{revision:1,rows:[row]},actions:["restoreDraft"]});
     const restore=h.document.querySelector<HTMLButtonElement>("[data-restore-draft]");assert.ok(restore);restore.click();
     assert.deepEqual(h.messages.at(-1),{type:"composerRestoreDraft",documentId,claudeSessionId:afterUuid,expectedRevision:4});
+    const forget = h.document.querySelector<HTMLButtonElement>("[data-forget-draft]");
+    assert.ok(forget);
+    forget.click();
+    assert.deepEqual(h.messages.at(-1), { type: "forgetDraft", claudeSessionId: afterUuid });
     h.renderer.handleMessage({type:"composerRecoveryInvalidated",documentId,revision:2});
     const current=h.messages.at(-1);assert.ok(current?.type==="composerRequestRecovery");
     h.renderer.handleMessage({type:"composerRecoveryPage",documentId,requestId:next.requestId,page:{revision:1,rows:[row]},actions:["restoreDraft"]});
@@ -919,6 +923,33 @@ describe("session webview renderer", () => {
       buttons[0]!.querySelector(".resume-session-name")!
     ).textOverflow, "ellipsis");
     assert.equal(region.hidden, true);
+  });
+
+  it("offers to finish forgetting a pending deletion in place of Resume", () => {
+    const harness = createRendererHarness(true);
+    const claudeSessionId = "11111111-1111-4111-8111-111111111111";
+    const session = {
+      claudeSessionId, displayName: "Saved", rootId: "file:///alpha", rootLabel: "Alpha",
+      rootPath: "C:/alpha", createdAt: "2026-09-01T10:00:00.000Z", lastLaunchedAt: "2026-09-02T10:00:00.000Z"
+    };
+    harness.renderer.handleMessage({ type: "hydrate", sessions: [], activeSessionId: undefined, terminalFont,
+      resumableSessions: [{ ...session, forgetPending: true }]
+    });
+
+    const retry = harness.document.querySelector<HTMLButtonElement>("button[data-resume-session-id]");
+    assert.ok(retry);
+    assert.match(retry.getAttribute("aria-label") ?? "", /^Finish forgetting Saved/);
+    assert.equal(retry.querySelector(".resume-session-time")?.textContent, "Finish forgetting");
+    retry.click();
+    assert.deepEqual(harness.messages.at(-1), { type: "forgetSession", claudeSessionId });
+    harness.renderer.handleMessage({ type: "resumableSessionsChanged", sessions: [{ ...session, forgetOnly: true }] });
+    const alternate = harness.document.querySelector<HTMLButtonElement>("button[data-resume-session-id]");
+    assert.ok(alternate);
+    assert.match(alternate.getAttribute("aria-label") ?? "", /^Forget Saved.*Transcript unavailable in this Claude profile/);
+    assert.equal(alternate.querySelector(".resume-session-time")?.textContent, "Transcript unavailable in this Claude profile");
+    alternate.click();
+    assert.deepEqual(harness.messages.at(-1), { type: "forgetSession", claudeSessionId });
+    harness.renderer.dispose();
   });
 
   it("renders concise relative launch ages with exact local timestamps", () => {

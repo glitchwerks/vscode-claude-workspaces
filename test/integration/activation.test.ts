@@ -688,7 +688,13 @@ describe("activation boundary", () => {
     let provider: vscode.WebviewViewProvider | undefined;
     try {
       const validId = "22222222-2222-4222-8222-222222222222";
-      await original.upsert({ ...original.sessions[0]!, claudeSessionId: validId, displayName: "Valid" });
+      const missing = original.sessions[0]!;
+      const valid = { ...missing, claudeSessionId: validId, displayName: "Valid" };
+      const unknown = {
+        ...missing, claudeSessionId: "44444444-4444-4444-8444-444444444444", displayName: "Unknown profile"
+      };
+      await original.upsert(valid);
+      await original.upsert({ ...unknown, transcriptConfigDirectory: null });
       const projectDirectory = path.join(configDirectory, "projects", "test-project");
       await mkdir(projectDirectory, { recursive: true });
       await writeFile(path.join(projectDirectory, `${validId}.jsonl`),
@@ -734,14 +740,44 @@ describe("activation boundary", () => {
       assert.deepEqual((posted[0] as { resumableSessions?: unknown[] }).resumableSessions, []);
       assert.deepEqual(posted.at(-1), {
         type: "resumableSessionsChanged",
-        sessions: store.sessions.filter((session) => session.claudeSessionId === validId)
+        sessions: [valid, { ...unknown, forgetOnly: true }]
       });
-      assert.equal(store.sessions.length, 2, "missing transcripts must not delete owned metadata");
+      assert.equal(store.sessions.length, 3, "missing transcripts must not delete owned metadata");
       const resumes: string[] = [];
+      const forgets: string[] = [];
       api.launchController.resumeSession = async (id) => { resumes.push(id); };
+      api.launchController.forgetSession = async (id) => { forgets.push(id); };
       harness.receivedMessage.fire({ type: "resumeSession", claudeSessionId: validId });
+      harness.receivedMessage.fire({ type: "resumeSession", claudeSessionId: unknown.claudeSessionId });
+      harness.receivedMessage.fire({ type: "forgetSession", claudeSessionId: unknown.claudeSessionId });
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.deepEqual(resumes, [validId]);
+      assert.deepEqual(forgets, [unknown.claudeSessionId]);
+      const pending = missing;
+      await store.updateExisting({ ...pending, forgetPending: true, transcriptConfigDirectory: configDirectory });
+      const latest = (posted as Array<{ type: string; sessions?: unknown[] }>)
+        .filter((message) => message.type === "resumableSessionsChanged").at(-1);
+      assert.ok(latest?.sessions?.some((session) =>
+        JSON.stringify(session) === JSON.stringify({ ...pending, forgetPending: true })
+      ), "pending deletion must remain visible without a transcript or exposing the config directory");
+      const alternateId = "33333333-3333-4333-8333-333333333333";
+      const alternateConfig = path.join(configDirectory, "alternate");
+      const alternateProject = path.join(alternateConfig, "projects", "test-project");
+      await mkdir(alternateProject, { recursive: true });
+      await writeFile(path.join(alternateProject, `${alternateId}.jsonl`),
+        '{"type":"user","message":{"role":"user","content":"alternate fixture"}}\n');
+      const alternateReady = new Promise<unknown>((resolve) => {
+        harness.view.webview.postMessage = async (message: { sessions?: Array<{ claudeSessionId: string }> }) => {
+          const row = message.sessions?.find((session) => session.claudeSessionId === alternateId);
+          if (row !== undefined) {
+            resolve(row);
+          }
+          return true;
+        };
+      });
+      const alternate = { ...pending, claudeSessionId: alternateId, displayName: "Other profile" };
+      await store.upsert({ ...alternate, transcriptConfigDirectory: alternateConfig });
+      assert.deepEqual(await alternateReady, { ...alternate, forgetOnly: true });
     } finally {
       context.subscriptions.forEach((subscription) => subscription.dispose());
       original.dispose();
