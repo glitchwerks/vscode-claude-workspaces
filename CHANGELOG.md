@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-04
+
 ### Added
 
 - Trace Claude Backspace overrides alongside the extension's default VS Code
@@ -17,6 +19,8 @@
 - Clear the matching Claude draft after Prompt Editor saves it, even when
   Backspace is remapped or the Claude keybindings file is unreadable (#258).
 - Resume the current Claude conversation after running `/clear` in a managed session (#272).
+- Keep terminal text aligned during partial redraws in classic and fullscreen
+  mode (#56).
 
 ## [0.13.2] - 2026-11-26
 
