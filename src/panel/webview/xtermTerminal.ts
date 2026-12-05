@@ -47,7 +47,8 @@ export class XtermTerminal implements RendererTerminal {
     private readonly dependencies: XtermTerminalDependencies = defaultDependencies
   ) {
     this.terminal = dependencies.createTerminal({
-      convertEol: true,
+      // Preserve the cursor column for bare line feeds emitted by the PTY.
+      convertEol: false,
       cursorBlink: true,
       customGlyphs: true,
       fontFamily: terminalFont.fontFamily,
