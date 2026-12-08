@@ -24,6 +24,25 @@ function configuredState(): object {
 }
 
 describe("ConfigurationStore", () => {
+  it("restores the previous configuration when a write rejects after changing the memento cache", async () => {
+    const previous = createSafeConfig([alpha, beta]);
+    class RejectingMemento extends InMemoryMemento {
+      rejectNextWrite = true;
+      override async update(key: string, value: unknown): Promise<void> {
+        await super.update(key, value);
+        if (this.rejectNextWrite) {
+          this.rejectNextWrite = false;
+          throw new Error("Storage unavailable");
+        }
+      }
+    }
+    const state = new RejectingMemento(previous);
+    const store = new ConfigurationStore(state, () => undefined);
+    await assert.rejects(store.save({ ...previous, sharedImportRootIds: [beta] }), /Storage unavailable/);
+    assert.deepEqual(state.storedValue(), previous);
+    assert.deepEqual((await store.load([alpha, beta])).config, previous);
+  });
+
   it("stores a configuration and completes setup in one workspace-state write", async () => {
     const keys: string[] = [];
     class RecordingMemento extends InMemoryMemento {

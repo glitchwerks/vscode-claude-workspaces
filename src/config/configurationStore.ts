@@ -20,6 +20,7 @@ export interface MementoLike {
 export interface LoadedWorkspaceConfig {
   readonly config: WorkspaceConfig;
   readonly needsSetup: boolean;
+  readonly reviewLegacyDefaultImport?: true;
 }
 
 /** Persists validated workspace-local configuration behind VS Code's Memento API. */
@@ -56,10 +57,15 @@ export class ConfigurationStore {
     }
 
     const rootsChanged = !hasSameOrder(parsed.configuredRoots, rootIds);
-    const status = setupStatusOf(rawConfig) ??
-      (this.memento.get<boolean>(LEGACY_SETUP_PENDING_KEY) === true ? "review" : "complete");
+    const savedStatus = setupStatusOf(rawConfig);
+    const legacyPending = savedStatus === undefined && this.memento.get<boolean>(LEGACY_SETUP_PENDING_KEY) === true;
+    const status = savedStatus ?? (legacyPending ? "review" : "complete");
+    // The old marker also covered interrupted first setup, which stored a suggested default import.
+    const reviewLegacyDefaultImport = !reviewRootChanges && legacyPending &&
+      parsed.autoDefaultRootImport && parsed.defaultRootOverride === undefined &&
+      !parsed.sharedImportRootIds?.length && Object.values(parsed.importsByRoot).every((imports) => imports.length === 0);
     const needsSetup = status === "initial" || status === "recovery" ||
-      (reviewRootChanges && (rootsChanged || status === "review"));
+      reviewLegacyDefaultImport || (reviewRootChanges && (rootsChanged || status === "review"));
     const config = reconcileConfig(parsed, rootIds);
     if (reviewRootChanges && rootsChanged) {
       await this.saveConfig(config, status === "complete" ? "review" : status);
@@ -67,7 +73,11 @@ export class ConfigurationStore {
       "schemaVersion" in rawConfig && rawConfig.schemaVersion === 1) {
       await this.saveConfig(parsed, status);
     }
-    return { config: status === "initial" ? { ...config, autoDefaultRootImport: true } : config, needsSetup };
+    return {
+      config: status === "initial" ? { ...config, autoDefaultRootImport: true } : config,
+      needsSetup,
+      ...(reviewLegacyDefaultImport ? { reviewLegacyDefaultImport: true } : {})
+    };
   }
 
   /** Saves a configuration as workspace-local extension state. */
@@ -83,10 +93,21 @@ export class ConfigurationStore {
   }
 
   private async saveConfig(config: WorkspaceConfig, status: SetupStatus): Promise<void> {
+    const previous = this.memento.get<unknown>(CONFIGURATION_KEY);
     const record = status === "complete" && this.memento.get<boolean>(LEGACY_SETUP_PENDING_KEY) !== true
       ? config
       : { ...config, setupStatus: status };
-    await this.memento.update(CONFIGURATION_KEY, record);
+    try {
+      await this.memento.update(CONFIGURATION_KEY, record);
+    } catch (error) {
+      // VS Code changes its memento cache before the underlying storage write settles.
+      try {
+        await this.memento.update(CONFIGURATION_KEY, previous);
+      } catch {
+        this.logError("Could not restore the previous Claude Workspaces configuration.");
+      }
+      throw error;
+    }
   }
 }
 

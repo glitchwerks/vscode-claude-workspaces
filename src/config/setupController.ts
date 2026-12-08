@@ -1,5 +1,5 @@
 import type { RootId } from "../workspace/workspaceModel";
-import type { ConfigurationStore } from "./configurationStore";
+import type { ConfigurationStore, LoadedWorkspaceConfig } from "./configurationStore";
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA_VERSION, type WorkspaceConfig } from "./workspaceConfig";
 
 /** The root information needed to label workspace setup choices. */
@@ -57,6 +57,7 @@ export class SetupController {
     explicit: boolean;
   } | undefined;
   private editingRoots: readonly RootId[] | undefined;
+  private dismissedLegacyDefaultReview = false;
 
   /**
    * Creates the setup controller.
@@ -81,8 +82,11 @@ export class SetupController {
     return this.runSetup(roots, false, async () => {
       const rootIds = roots.map(({ id }) => id);
       const loaded = await this.store.load(rootIds, !("edit" in this.picker));
+      if (loaded.reviewLegacyDefaultImport && this.dismissedLegacyDefaultReview) {
+        return { ...loaded.config, autoDefaultRootImport: false };
+      }
       return loaded.needsSetup
-        ? this.configureNow(roots, loaded.config, () => this.store.reset(rootIds))
+        ? this.configureNow(roots, loaded.config, () => this.dismissSetup(rootIds, loaded))
         : loaded.config;
     });
   }
@@ -96,9 +100,21 @@ export class SetupController {
    */
   async configure(roots: readonly WorkspaceSetupRoot[]): Promise<WorkspaceConfig> {
     return this.runSetup(roots, true, async () => {
-      const current = (await this.store.load(roots.map(({ id }) => id), !("edit" in this.picker))).config;
-      return this.configureNow(roots, current, async () => current);
+      const rootIds = roots.map(({ id }) => id);
+      const useEditor = "edit" in this.picker;
+      const loaded = await this.store.load(rootIds, !useEditor);
+      return this.configureNow(roots, loaded.config, () => (useEditor && loaded.needsSetup)
+        ? this.dismissSetup(rootIds, loaded)
+        : Promise.resolve(loaded.config));
     });
+  }
+
+  private async dismissSetup(rootIds: readonly RootId[], loaded: LoadedWorkspaceConfig): Promise<WorkspaceConfig> {
+    if (loaded.reviewLegacyDefaultImport) {
+      this.dismissedLegacyDefaultReview = true;
+      return { ...loaded.config, autoDefaultRootImport: false };
+    }
+    return this.store.reset(rootIds);
   }
 
   private async configureNow(

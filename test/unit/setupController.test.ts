@@ -81,6 +81,32 @@ const roots = [
 ];
 
 describe("SetupController", () => {
+  it("asks before using a suggested default import from interrupted legacy setup", async () => {
+    const ids = roots.map(({ id }) => id);
+    const legacy = {
+      schemaVersion: 2 as const, configuredRoots: ids, autoDefaultRootImport: true,
+      importsByRoot: Object.fromEntries(ids.map((id) => [id, []]))
+    };
+    const state = new InMemoryMemento(legacy);
+    await state.update("claudeWorkspaces.setupPending", true);
+    let edits = 0;
+    const controller = new SetupController(new ConfigurationStore(state, () => undefined), {
+      async edit(_roots, draft, save) {
+        assert.equal(draft.autoDefaultRootImport, true);
+        return ++edits <= 2 ? undefined : save(draft);
+      }
+    });
+    assert.equal((await controller.ensureConfigured(roots)).autoDefaultRootImport, false);
+    assert.deepEqual(state.storedValue(), legacy);
+    assert.equal((await controller.ensureConfigured(roots)).autoDefaultRootImport, false);
+    assert.equal(edits, 1);
+    const cancelled = await Promise.all([controller.configure(roots), controller.ensureConfigured(roots)]);
+    assert.ok(cancelled.every((config) => !config.autoDefaultRootImport));
+    assert.equal((await controller.configure(roots)).autoDefaultRootImport, true);
+    assert.equal((await controller.ensureConfigured(roots)).autoDefaultRootImport, true);
+    assert.equal(edits, 3);
+  });
+
   it("keeps saved imports through legacy pending setup and transient folder changes", async () => {
     const [alpha, beta] = roots.map(({ id }) => id);
     const saved = {
