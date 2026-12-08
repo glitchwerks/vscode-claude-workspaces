@@ -216,6 +216,8 @@ export async function activateWithDependencies(
   updateLoggerLevel();
   const activityDiagnostics = createAttentionDiagnosticCapture((message) => logger.attentionDiagnostic(message));
   let sidebarProvider: SessionPanelProvider | undefined;
+  let panelRegistered!: () => void;
+  const panelReady = new Promise<void>((resolve) => { panelRegistered = resolve; });
   const terminalDiagnostics = createTerminalDiagnosticCapture((message) => {
     logger.terminalDiagnostic(message);
     sidebarProvider?.refreshTerminalDiagnostics();
@@ -244,7 +246,33 @@ export async function activateWithDependencies(
         logger.configurationReset(new Error(message));
         console.error(message);
       }),
-      createWorkspaceSetupPicker()
+      dependencies.panelProvider !== undefined ? createWorkspaceSetupPicker() : {
+        edit: async (roots, config, save) => {
+          await panelReady;
+          const rootsStillCurrent = (): boolean => {
+            const model = currentWorkspace();
+            return model.isEligible && model.roots.length === roots.length &&
+              roots.every(({ id }, index) => id === model.roots[index]?.id);
+          };
+          const panel = sidebarProvider;
+          if (panel === undefined || !rootsStillCurrent()) {
+            return undefined;
+          }
+          const result = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+            if (!rootsStillCurrent()) {
+              throw new Error("Workspace folders changed while editing configuration.");
+            }
+            return save(draft);
+          });
+          try {
+            await commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID);
+          } catch (error) {
+            panel.cancelWorkspaceConfiguration();
+            throw error;
+          }
+          return result;
+        }
+      }
     );
   const notifications = dependencies.notifications ?? createNotificationsApi();
   const store = new ResumableSessionStore(context.workspaceState, (message) =>
@@ -620,7 +648,10 @@ export async function activateWithDependencies(
         commands.executeCommand("setContext", key, value),
       registerCommand: (commandId, handler) => commands.registerCommand(commandId, handler),
       onDidChangeWorkspaceFolders: (listener) =>
-        workspaceApi.onDidChangeWorkspaceFolders(listener)
+        workspaceApi.onDidChangeWorkspaceFolders(() => {
+          sidebarProvider?.cancelWorkspaceConfiguration();
+          return listener();
+        })
     }, {
       setup,
       currentWorkspace,
@@ -740,6 +771,7 @@ export async function activateWithDependencies(
         dependencies.panelProvider
       );
     }
+    panelRegistered();
     return { ...result.api, launchController: controller, resumableSessions: store };
   } catch (error) {
     await deactivate().catch(() => logger.panelFailure("action-failed"));

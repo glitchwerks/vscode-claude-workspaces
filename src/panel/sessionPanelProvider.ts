@@ -3,10 +3,12 @@ import type { ManagedCaptureIdentity } from "../companion/companionTypes";
 import type { StopReplySource } from "../companion/stopReplyCapture";
 import type { SavedReplyCaptureStatus, SavedReplyDisplay, SavedReplyWebviewMessage } from "./savedReplyProtocol";
 import type { CompanionDocument, CompanionRuntime } from "../companion/companionRuntime";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import * as vscode from "vscode";
 import type { ComposerStore } from "../composer/composerStore";
+import type { WorkspaceSetupRoot } from "../config/setupController";
+import type { WorkspaceConfig } from "../config/workspaceConfig";
 import type { RecoveryCursor } from "../composer/composerTypes";
 import type { ComposerHostMessage, ComposerWebviewMessage } from "./composerProtocol";
 import type { PanelFailureReason } from "../logging/outputLogger";
@@ -20,6 +22,7 @@ import {
   type ResumableSessionView,
   type TerminalFontMetrics,
   type TerminalFocusResult,
+  type WorkspaceConfigurationMessage,
   type WebviewMessage
 } from "./protocol";
 import type { ResumableSessionSnapshot } from "../sessions/resumableSessionStore";
@@ -122,6 +125,12 @@ export interface SessionPanelProviderDependencies {
 
 /** Provides the Claude-only webview panel from immutable session state and validated intents. */
 export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+  private workspaceConfiguration: {
+    readonly snapshot: Extract<WorkspaceConfigurationMessage, { type: "workspaceConfigurationOpen" }>;
+    readonly save: (config: WorkspaceConfig) => Promise<WorkspaceConfig>;
+    readonly resolve: (config: WorkspaceConfig | undefined) => void;
+    saving: boolean;
+  } | undefined;
   private readonly providerSubscriptions: vscode.Disposable[] = [];
   private readonly viewSubscriptions: vscode.Disposable[] = [];
   private view: vscode.WebviewView | undefined;
@@ -214,6 +223,11 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
         this.reportVisibility(webviewView.visible);
         if (webviewView.visible) {
           this.updateResumableSessions();
+          if (this.workspaceConfiguration !== undefined) {
+            this.post(this.workspaceConfiguration.snapshot);
+          }
+        } else {
+          this.cancelWorkspaceConfiguration();
         }
       }
     });
@@ -223,6 +237,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     this.viewSubscriptions.push(
       webviewView.onDidDispose(() => {
         if (this.view === webviewView) {
+          this.cancelWorkspaceConfiguration();
           this.dependencies.composer?.viewDisposed();
           this.resetTerminalDiagnostics();
           this.reportVisibility(false);
@@ -268,6 +283,63 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     return this.view?.webview.postMessage(message);
   }
 
+  /** Opens workspace configuration in this view after its renderer is ready. */
+  editWorkspaceConfiguration(
+    roots: readonly WorkspaceSetupRoot[],
+    config: WorkspaceConfig,
+    save: (config: WorkspaceConfig) => Promise<WorkspaceConfig>
+  ): Promise<WorkspaceConfig | undefined> {
+    this.cancelWorkspaceConfiguration();
+    this.view?.show(false);
+    return new Promise((resolve) => {
+      this.workspaceConfiguration = {
+        snapshot: {
+          type: "workspaceConfigurationOpen",
+          requestId: randomUUID(),
+          roots: roots.map(({ id, label }) => ({ id, label })),
+          config
+        },
+        save, resolve, saving: false
+      };
+      this.post(this.workspaceConfiguration.snapshot);
+    });
+  }
+
+  /** Discards the current draft when its view or folder snapshot is retired. */
+  cancelWorkspaceConfiguration(): void {
+    const editor = this.workspaceConfiguration;
+    if (editor !== undefined && !editor.saving) {
+      this.finishWorkspaceConfiguration(editor.snapshot.requestId);
+    }
+  }
+
+  private finishWorkspaceConfiguration(requestId: string, config?: WorkspaceConfig): void {
+    const editor = this.workspaceConfiguration;
+    if (editor?.snapshot.requestId === requestId) {
+      this.workspaceConfiguration = undefined;
+      editor.resolve(config);
+      this.post({ type: "workspaceConfigurationClose", requestId });
+    }
+  }
+
+  private async saveWorkspaceConfiguration(requestId: string, config: WorkspaceConfig): Promise<void> {
+    const editor = this.workspaceConfiguration;
+    if (editor?.snapshot.requestId !== requestId || editor.saving) {
+      return;
+    }
+    editor.saving = true;
+    try {
+      this.finishWorkspaceConfiguration(requestId, await editor.save(config));
+    } catch {
+      editor.saving = false;
+      if (this.view === undefined || !this.view.visible) {
+        this.cancelWorkspaceConfiguration();
+      } else {
+        this.post({ type: "workspaceConfigurationError", requestId });
+      }
+    }
+  }
+
   /** Refocuses a live selected terminal even when selecting it did not change session state. */
   focusSession(sessionId: SessionId): void {
     if (
@@ -282,6 +354,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
 
   /** Releases panel subscriptions without touching the session or PTY lifecycle. */
   dispose(): void {
+    this.cancelWorkspaceConfiguration();
     this.dependencies.composer?.viewDisposed();
     this.resetTerminalDiagnostics();
     this.reportVisibility(false);
@@ -494,6 +567,14 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       case "savedReplyImport":
       case "savedReplyCopy":
         return () => this.handleSavedReply(message, viewGeneration);
+      case "workspaceConfigurationSave":
+        return () => this.saveWorkspaceConfiguration(message.requestId, message.config);
+      case "workspaceConfigurationCancel":
+        return () => {
+          if (this.workspaceConfiguration?.snapshot.requestId === message.requestId) {
+            this.cancelWorkspaceConfiguration();
+          }
+        };
       case "terminalDiagnosticsStopped":
         return () => {
           const pending = this.diagnosticStop;
@@ -788,6 +869,9 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       }
     }
     this.refreshTerminalDiagnostics();
+    if (this.workspaceConfiguration !== undefined) {
+      this.post(this.workspaceConfiguration.snapshot);
+    }
     if(documentId!==undefined && this.dependencies.composer!==undefined){
       void Promise.resolve(this.dependencies.composer.ready()).catch(()=>this.log("action-failed"));
       this.invalidateRecovery();

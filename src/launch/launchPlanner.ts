@@ -1,4 +1,4 @@
-import type { WorkspaceConfig } from "../config/workspaceConfig";
+import { automaticImportIds, type WorkspaceConfig } from "../config/workspaceConfig";
 import type { RootId, WorkspaceRoot } from "../workspace/workspaceModel";
 
 const CANCELLATION_GRACE_MS = 50;
@@ -114,11 +114,10 @@ export async function planLaunch(
   const effectiveDefault = snapshot.config.autoDefaultRootImport
     ? selectRoot({ rootMode: "default" }, snapshot.roots, snapshot.config, availableIds)
     : undefined;
-  const automaticImportId = effectiveDefault?.kind === "success" &&
-    effectiveDefault.root.id !== selectedRoot.root.id ? effectiveDefault.root.id : undefined;
   const imports = [...new Set([
     ...(snapshot.config.importsByRoot[selectedRoot.root.id] ?? []),
-    ...(automaticImportId === undefined ? [] : [automaticImportId])
+    ...automaticImportIds(snapshot.config.sharedImportRootIds, selectedRoot.root.id,
+      effectiveDefault?.kind === "success" ? effectiveDefault.root.id : undefined)
   ])];
   const rootsById = new Map(snapshot.roots.map((root) => [root.id, root]));
   const importedRoots = imports.flatMap((id) => {
@@ -171,6 +170,7 @@ interface LaunchInputSnapshot {
 
 interface LaunchConfigSnapshot {
   readonly autoDefaultRootImport: boolean;
+  readonly sharedImportRootIds: readonly RootId[];
   readonly defaultRootOverride?: RootId;
   readonly importsByRoot: Readonly<Record<RootId, readonly RootId[]>>;
 }
@@ -196,6 +196,7 @@ function snapshotLaunchInputs(
     pathsByRootId: Object.freeze(pathsByRootId),
     config: Object.freeze({
       autoDefaultRootImport: config.autoDefaultRootImport === true,
+      sharedImportRootIds: freezeArray(config.sharedImportRootIds ?? []),
       ...(config.defaultRootOverride === undefined
         ? {}
         : { defaultRootOverride: config.defaultRootOverride }),

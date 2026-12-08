@@ -22,6 +22,8 @@ import type {
   ExtensionActivationDependencies,
   WorkspaceSetupQuickInputApi
 } from "../../src/extension";
+import { createSafeConfig } from "../../src/config/workspaceConfig";
+import { decodeHostMessage } from "../../src/panel/protocol";
 import { OutputLogger } from "../../src/logging/outputLogger";
 import {
   SessionPanelProvider,
@@ -1567,6 +1569,52 @@ describe("session panel provider", () => {
     }
   });
 
+  it("opens configuration when the panel is ready and saves only the current request", async () => {
+    const store = new ResumableSessionStore(new MemoryMemento(), () => undefined);
+    const sessionChanges = new vscode.EventEmitter<readonly ManagedSessionSnapshot[]>();
+    const receivedData = new vscode.EventEmitter<SessionDataEvent>();
+    const posted: unknown[] = [];
+    const harness = resolvedPanelView(posted, true);
+    const panel = new SessionPanelProvider({
+      extensionUri: vscode.Uri.file("C:/extensions/claude-workspaces"),
+      terminalFont: { fontFamily: "monospace", fontSize: 14, letterSpacing: 0, lineHeight: 1 },
+      sessions: { sessions: [], activeSessionId: undefined,
+        onDidChangeSessions: sessionChanges.event, onDidReceiveData: receivedData.event },
+      resumableSessions: store, actions: panelActions([])
+    });
+    try {
+      const roots = [{ id: "file:///alpha", label: "Alpha" }, { id: "file:///docs", label: "Docs" }]
+        .map((root) => ({ ...root, uri: vscode.Uri.parse(root.id) }));
+      const config = createSafeConfig(roots.map(({ id }) => id));
+      let saveAttempts = 0;
+      const pending = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+        if (++saveAttempts === 1) {
+          throw new Error("Transient write failure");
+        }
+        return draft;
+      });
+      assert.deepEqual(posted, []);
+      panel.resolveWebviewView(harness.view);
+      harness.receivedMessage.fire({ type: "ready" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const open = posted.map(decodeHostMessage).find((r) => r.ok && r.value.type === "workspaceConfigurationOpen");
+      assert.ok(open?.ok);
+      assert.equal(open.value.type, "workspaceConfigurationOpen");
+      const { requestId } = open.value;
+      const draft = { ...config, sharedImportRootIds: ["file:///docs"] };
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId: "stale", config: draft });
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(saveAttempts, 1);
+      assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationError", requestId });
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
+      assert.deepEqual(await pending, draft);
+      assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationClose", requestId });
+    } finally {
+      panel.dispose(); store.dispose(); sessionChanges.dispose(); receivedData.dispose();
+    }
+  });
+
   it("does not resurrect live sessions or deliver eligibility results into a replacement view", async () => {
     const store = new ResumableSessionStore(new MemoryMemento(), () => undefined);
     const saved = {
@@ -2923,6 +2971,7 @@ function resolvedPanelView(posted: unknown[], initiallyVisible = false): {
     view: {
       get visible() { return visible; },
       webview,
+      show() {},
       onDidDispose: disposed.event,
       onDidChangeVisibility: visibilityChanged.event
     } as unknown as vscode.WebviewView

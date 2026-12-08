@@ -1,11 +1,20 @@
 import type { RootId } from "../workspace/workspaceModel";
 import type { ConfigurationStore } from "./configurationStore";
-import { WORKSPACE_CONFIG_SCHEMA_VERSION, type WorkspaceConfig } from "./workspaceConfig";
+import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA_VERSION, type WorkspaceConfig } from "./workspaceConfig";
 
 /** The root information needed to label workspace setup choices. */
 export interface WorkspaceSetupRoot {
   readonly id: RootId;
   readonly label: string;
+}
+
+/** Edits one configuration snapshot and keeps the dialog open if saving fails. */
+export interface WorkspaceSetupEditor {
+  edit(
+    roots: readonly WorkspaceSetupRoot[],
+    current: WorkspaceConfig,
+    save: (value: WorkspaceConfig) => Promise<WorkspaceConfig>
+  ): Promise<WorkspaceConfig | undefined>;
 }
 
 /** VS Code popup operations needed to collect workspace setup choices. */
@@ -42,16 +51,22 @@ export interface WorkspaceSetupPicker {
 /** Opens and persists the workspace-local configuration popup when needed. */
 export class SetupController {
   private operationTail: Promise<void> = Promise.resolve();
+  private editorOperation: {
+    rootIds: readonly RootId[];
+    result: Promise<WorkspaceConfig>;
+    explicit: boolean;
+  } | undefined;
+  private editingRoots: readonly RootId[] | undefined;
 
   /**
    * Creates the setup controller.
    *
    * @param store - Workspace-local configuration persistence.
-   * @param picker - Adapter for the VS Code QuickPick sequence.
+   * @param picker - Adapter for editing the workspace configuration.
    */
   constructor(
     private readonly store: ConfigurationStore,
-    private readonly picker: WorkspaceSetupPicker
+    private readonly picker: WorkspaceSetupPicker | WorkspaceSetupEditor
   ) {}
 
   /**
@@ -63,9 +78,9 @@ export class SetupController {
   async ensureConfigured(
     roots: readonly WorkspaceSetupRoot[]
   ): Promise<WorkspaceConfig> {
-    return this.runExclusive(async () => {
+    return this.runSetup(roots, false, async () => {
       const rootIds = roots.map(({ id }) => id);
-      const loaded = await this.store.load(rootIds);
+      const loaded = await this.store.load(rootIds, !("edit" in this.picker));
       return loaded.needsSetup
         ? this.configureNow(roots, loaded.config, () => this.store.reset(rootIds))
         : loaded.config;
@@ -80,7 +95,7 @@ export class SetupController {
    * @throws Error when a picker response includes an unavailable or self root.
    */
   async configure(roots: readonly WorkspaceSetupRoot[]): Promise<WorkspaceConfig> {
-    return this.runExclusive(async () => {
+    return this.runSetup(roots, true, async () => {
       const current = (await this.store.load(roots.map(({ id }) => id))).config;
       return this.configureNow(roots, current, async () => current);
     });
@@ -92,6 +107,22 @@ export class SetupController {
     onDismiss: () => Promise<WorkspaceConfig>
   ): Promise<WorkspaceConfig> {
     const rootIds = roots.map(({ id }) => id);
+    if ("edit" in this.picker) {
+      this.editingRoots = rootIds;
+      try {
+        const result = await this.picker.edit(roots, current, async (value) => {
+          const config = parseWorkspaceConfig(value);
+          if (config === undefined || !sameRoots(rootIds, config.configuredRoots)) {
+            throw new Error("The configuration must match the current workspace folders.");
+          }
+          await this.store.save(config);
+          return config;
+        });
+        return result ?? onDismiss();
+      } finally {
+        this.editingRoots = undefined;
+      }
+    }
     const knownRoots = new Set(rootIds);
     const defaultRootOverride = await this.picker.chooseDefaultRoot(
       roots,
@@ -128,10 +159,34 @@ export class SetupController {
       autoDefaultRootImport,
       configuredRoots: [...rootIds],
       ...(defaultRootOverride === null ? {} : { defaultRootOverride }),
+      ...(current.sharedImportRootIds === undefined ? {} : { sharedImportRootIds: current.sharedImportRootIds }),
       importsByRoot
     };
     await this.store.save(config);
     return config;
+  }
+
+  private runSetup(
+    roots: readonly WorkspaceSetupRoot[],
+    explicit: boolean,
+    operation: () => Promise<WorkspaceConfig>
+  ): Promise<WorkspaceConfig> {
+    if (!("edit" in this.picker)) {
+      return this.runExclusive(operation);
+    }
+    const rootIds = roots.map(({ id }) => id);
+    const active = this.editorOperation;
+    if (active !== undefined && sameRoots(rootIds, active.rootIds) &&
+        (!explicit || active.explicit || (this.editingRoots !== undefined && sameRoots(rootIds, this.editingRoots)))) {
+      return active.result;
+    }
+    const result = this.runExclusive(operation).finally(() => {
+      if (this.editorOperation?.result === result) {
+        this.editorOperation = undefined;
+      }
+    });
+    this.editorOperation = { rootIds, result, explicit };
+    return result;
   }
 
   private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -142,6 +197,10 @@ export class SetupController {
     );
     return result;
   }
+}
+
+function sameRoots(left: readonly RootId[], right: readonly RootId[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
 /** Validates a selected directed-import list before it becomes persisted state. */

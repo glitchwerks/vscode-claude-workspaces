@@ -4,6 +4,8 @@ import {
   type SavedReplyHostMessage, type SavedReplyWebviewMessage
 } from "./savedReplyProtocol";
 import type { ManagedSessionSnapshot, SessionId } from "../sessions/sessionTypes";
+import type { WorkspaceSetupRoot } from "../config/setupController";
+import { parseWorkspaceConfig, type WorkspaceConfig } from "../config/workspaceConfig";
 import type { ResumableSessionSnapshot } from "../sessions/resumableSessionStore";
 import { decodeComposerHostMessage, decodeComposerWebviewMessage, type ComposerHostMessage, type ComposerWebviewMessage } from "./composerProtocol";
 import { isTerminalProbeTag, type TerminalProbeTag } from "../diagnostics/terminalProbe";
@@ -40,6 +42,8 @@ export type WebviewMessage =
   | { readonly type: "companion"; readonly payload: CompanionWebviewMessage }
   | ComposerWebviewMessage
   | SavedReplyWebviewMessage
+  | { readonly type: "workspaceConfigurationSave"; readonly requestId: string; readonly config: WorkspaceConfig }
+  | { readonly type: "workspaceConfigurationCancel"; readonly requestId: string }
   | { readonly type: "terminalDiagnosticsStopped"; readonly documentId: string; readonly captureId: string; readonly sequence: number }
   | { readonly type: "terminalTimingWindow"; readonly documentId: string; readonly captureId: string; readonly sequence: number; readonly frame: TerminalMetricFrame }
   | {
@@ -85,6 +89,7 @@ export type HostMessage =
   | { readonly type: "companion"; readonly payload: CompanionHostMessage }
   | ComposerHostMessage
   | SavedReplyHostMessage
+  | WorkspaceConfigurationMessage
   | { readonly type: "terminalDiagnostics"; readonly documentId: string; readonly captureId: string | null }
   | {
       readonly type: "terminalInputAck";
@@ -112,6 +117,10 @@ export type HostMessage =
       readonly type: "activeSessionChanged";
       readonly activeSessionId: SessionId | undefined;
     };
+
+export type WorkspaceConfigurationMessage =
+  | { readonly type: "workspaceConfigurationOpen"; readonly requestId: string; readonly roots: readonly WorkspaceSetupRoot[]; readonly config: WorkspaceConfig }
+  | { readonly type: "workspaceConfigurationClose" | "workspaceConfigurationError"; readonly requestId: string };
 
 /** Successful or rejected result from a closed-protocol decoder. */
 export type DecodeResult<T> =
@@ -144,6 +153,16 @@ export function decodeWebviewMessage(value: unknown): DecodeResult<WebviewMessag
   }
 
   switch (value.type) {
+    case "workspaceConfigurationSave": {
+      const config = parseWorkspaceConfig(value.config);
+      return hasExactKeys(value, ["type", "requestId", "config"]) && isSessionId(value.requestId) && config !== undefined
+        ? accepted({ type: value.type, requestId: value.requestId, config })
+        : rejected("Invalid workspace configuration.");
+    }
+    case "workspaceConfigurationCancel":
+      return hasExactKeys(value, ["type", "requestId"]) && isSessionId(value.requestId)
+        ? accepted({ type: value.type, requestId: value.requestId })
+        : rejected("Invalid workspace configuration request.");
     case "terminalDiagnosticsStopped":
       return hasExactKeys(value, ["type", "documentId", "captureId", "sequence"]) &&
         isCanonicalUuid(value.documentId) && isCanonicalUuid(value.captureId) &&
@@ -259,6 +278,21 @@ export function decodeHostMessage(value: unknown): DecodeResult<HostMessage> {
   }
 
   switch (value.type) {
+    case "workspaceConfigurationOpen": {
+      const config = parseWorkspaceConfig(value.config);
+      return hasExactKeys(value, ["type", "requestId", "roots", "config"]) && isSessionId(value.requestId) &&
+        isArrayOf(value.roots, (root): root is WorkspaceSetupRoot => isRecord(root) &&
+          hasExactKeys(root, ["id", "label"]) && isSessionId(root.id) && typeof root.label === "string") &&
+        config !== undefined && value.roots.length === config.configuredRoots.length &&
+        value.roots.every(({ id }, index) => id === config.configuredRoots[index])
+        ? accepted({ type: value.type, requestId: value.requestId, roots: value.roots, config })
+        : rejected("Invalid workspace configuration snapshot.");
+    }
+    case "workspaceConfigurationClose":
+    case "workspaceConfigurationError":
+      return hasExactKeys(value, ["type", "requestId"]) && isSessionId(value.requestId)
+        ? accepted({ type: value.type, requestId: value.requestId })
+        : rejected("Invalid workspace configuration response.");
     case "terminalDiagnostics":
       return hasExactKeys(value, ["type", "documentId", "captureId"]) && isCanonicalUuid(value.documentId) &&
         (value.captureId === null || isCanonicalUuid(value.captureId))

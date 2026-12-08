@@ -38,9 +38,10 @@ export class ConfigurationStore {
    * Loads configuration for current roots and marks setup needed when state differs.
    *
    * @param rootIds - Ordered identifiers for current workspace roots.
+   * @param reviewRootChanges - Whether changed folder order or membership requires setup.
    * @returns The reconciled configuration and whether setup should open.
    */
-  async load(rootIds: readonly RootId[]): Promise<LoadedWorkspaceConfig> {
+  async load(rootIds: readonly RootId[], reviewRootChanges = true): Promise<LoadedWorkspaceConfig> {
     const rawConfig = this.memento.get<unknown>(CONFIGURATION_KEY);
     const parsed = parseWorkspaceConfig(rawConfig);
     if (parsed === undefined) {
@@ -55,9 +56,9 @@ export class ConfigurationStore {
 
     const rootsChanged = !hasSameOrder(parsed.configuredRoots, rootIds);
     const needsSetup =
-      rootsChanged || this.memento.get<boolean>(SETUP_PENDING_KEY) === true;
+      (rootsChanged && reviewRootChanges) || this.memento.get<boolean>(SETUP_PENDING_KEY) === true;
     const config = reconcileConfig(parsed, rootIds);
-    if (rootsChanged) {
+    if (rootsChanged && reviewRootChanges) {
       await this.markSetupPending();
     }
     if (rootsChanged || (typeof rawConfig === "object" && rawConfig !== null &&

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Configure Workspace now opens a single dialog with saved selections, searchable
+  automatic imports, and controls to clear imports for one folder or the entire
+  workspace (#278).
+
 ## [0.13.3] - 2026-12-04
 
 ### Added

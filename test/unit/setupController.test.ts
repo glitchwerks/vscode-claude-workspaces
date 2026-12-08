@@ -81,6 +81,39 @@ const roots = [
 ];
 
 describe("SetupController", () => {
+  it("opens a requested editor after a background load and preserves saved choices on cancel", async () => {
+    const store = new ConfigurationStore(new InMemoryMemento(), () => undefined);
+    const ids = roots.map(({ id }) => id);
+    const saved = {
+      schemaVersion: 2 as const,
+      configuredRoots: ids,
+      defaultRootOverride: ids[0]!,
+      autoDefaultRootImport: true,
+      sharedImportRootIds: [ids[1]!],
+      importsByRoot: { [ids[0]!]: [ids[1]!], [ids[1]!]: [] }
+    };
+    await store.save(saved);
+    let edits = 0;
+    const controller = new SetupController(store, {
+      async edit(_roots, current, save) {
+        edits++;
+        assert.deepEqual(current, saved);
+        await assert.rejects(save({ ...current, configuredRoots: [...ids].reverse() }), /current workspace folders/);
+        return undefined;
+      }
+    });
+    const [background, one, two] = await Promise.all([
+      controller.ensureConfigured(roots),
+      controller.configure(roots),
+      controller.configure(roots)
+    ]);
+    assert.deepEqual([background, one, two], [saved, saved, saved]);
+    assert.equal(edits, 1);
+    const added = await controller.ensureConfigured([...roots, { id: "file:///docs", label: "docs" }]);
+    assert.deepEqual(added.sharedImportRootIds, saved.sharedImportRootIds);
+    assert.equal(edits, 1);
+  });
+
   it("opens setup on first activation", async () => {
     const picker = new RecordingPicker();
     const controller = new SetupController(

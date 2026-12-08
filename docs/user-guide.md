@@ -234,25 +234,29 @@ HTTP and HTTPS links in session output can be opened through VS Code with
 Ctrl+click on Windows/Linux or Cmd+click on macOS. A regular click remains
 available for terminal text selection.
 
-Use **Configure Workspace…** to select an optional default root, choose whether
-other folders automatically include it, and select directed cross-root imports.
-**Automatically include the default root** is enabled for newly configured
-workspaces. **Use only selected imports** disables that convenience default;
-explicitly selected imports still apply. Existing saved configurations migrate
-with automatic imports disabled and their directed imports preserved.
+Open **Configure Workspace…** from the Claude Workspaces panel or the Command
+Palette. The dialog shows your saved default folder and imports in one place.
 
-Automatic imports follow the current effective default root, including the
-first available folder when the configured override is unavailable. Sessions
-started in that root do not import themselves, and explicitly selecting the
-default root does not add it twice. The automatic policy is stored separately
-from directed imports, so switching it off leaves those selections intact.
+- **Default folder** selects a specific folder or uses the first available
+  workspace folder. **Automatically include the default folder** shares that
+  folder with sessions started in the other folders. When the configured default
+  is unavailable, the rule follows the first available folder.
+- **Include in every other folder** is a searchable checklist. If you check
+  `docs`, sessions started in any other workspace folder import `docs`
+  automatically, including folders you add later.
+- **Session imports** shows each session folder's automatic and manual import
+  counts. Expand a folder and toggle individual imports to edit its manual
+  selections. An import that is both automatic and manual stays selected if you
+  turn off the automatic rule.
+- **Clear imports** clears the expanded folder's manual selections. Automatic
+  imports follow the settings above. **Clear all folders’ imports** clears every
+  manual selection, every shared-folder selection, and the automatic default
+  rule. Your default folder selection is preserved.
 
-Reopening the command highlights the saved default root and automatic-import
-option and checks each saved import that is still part of the workspace, so you
-can adjust the current configuration instead of rebuilding it. Cancelling any picker keeps
-the previously saved configuration unchanged. A launch starts Claude in its
-selected root and passes each enabled available import as a separate `--add-dir`
-argument.
+Choose **Save changes** to apply the draft or **Cancel** to discard it. Existing
+saved configurations retain their defaults and manual selections. Each launch
+adds one `--add-dir` argument per available import, skipping the session folder
+itself and combining duplicate selections.
 
 ## Prompt composer
 
