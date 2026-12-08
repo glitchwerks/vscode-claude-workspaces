@@ -35,11 +35,15 @@ the extension host’s PATH or configured with `claudeWorkspaces.claudeExecutabl
 ## Configuration
 
 Claude Workspaces stores its configuration in VS Code's workspace-local extension
-state; it never writes to the `.code-workspace` file. On first use, and whenever
-the ordered workspace folder set changes, it prompts for an optional default root,
-automatic default-root imports, and directed cross-root imports. Dismissing the
-prompt keeps the first workspace folder as the effective default and disables
-every cross-root import.
+state, separate from the `.code-workspace` file. The setup dialog opens on first
+use. If you cancel initial setup, sessions use the first available workspace
+folder by default and cross-folder imports are disabled.
+
+After setup, Claude Workspaces uses the current folder list as folders are added,
+removed, or reordered. Open **Configure Workspace…** to review or change saved
+rules. **Cancel** discards edits to an existing configuration. An interrupted
+setup from an earlier version may prompt you to confirm its suggested automatic
+default-folder import.
 
 For Claude Code installations that support UUID-backed sessions, the same
 workspace-local extension state stores resumable-session metadata: the Claude

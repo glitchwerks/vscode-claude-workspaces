@@ -1106,7 +1106,7 @@ describe("managed lifecycle", () => {
     }
   });
 
-  it("excludes a workspace folder removed while a launch waits for configuration", async () => {
+  it("warns and excludes the default folder removed while a launch waits for configuration", async () => {
     const h = resumeLifecycleHarness();
     const roots = h.dependencies.workspace.workspaceFolders;
     const docs = folder("docs", "file:///projects/docs", 1);
@@ -1114,9 +1114,11 @@ describe("managed lifecycle", () => {
     const ids = roots.map((root) => root.uri.toString(true));
     const staleConfig = {
       schemaVersion: 2 as const, configuredRoots: ids, autoDefaultRootImport: false,
+      defaultRootOverride: ids[1]!,
       sharedImportRootIds: [ids[1]!],
       importsByRoot: { [ids[0]!]: [ids[1]!], [ids[1]!]: [] }
     };
+    const warnings: string[] = [];
     let requested!: () => void;
     const waiting = new Promise<void>((resolve) => { requested = resolve; });
     let release!: () => void;
@@ -1125,6 +1127,10 @@ describe("managed lifecycle", () => {
     try {
       await activateWithDependencies(h.createContext(), {
         ...h.dependencies,
+        notifications: {
+          ...h.dependencies.notifications,
+          showWarningMessage: async (message) => { warnings.push(message); return undefined; }
+        },
         setup: {
           configure: async () => undefined,
           ensureConfigured: async () => {
@@ -1141,8 +1147,11 @@ describe("managed lifecycle", () => {
       roots.pop();
       release();
       await launching;
-      assert.ok(h.ptys.spawnedSpecs[0]);
-      assert.equal(h.ptys.spawnedSpecs[0].args.includes("--add-dir"), false);
+      const launched = h.ptys.spawnedSpecs[0];
+      assert.ok(launched);
+      assert.equal(launched.root.id, ids[0]);
+      assert.equal(launched.args.includes("--add-dir"), false);
+      assert.ok(warnings.includes("The configured default root is unavailable; using the first available root."));
     } finally {
       release();
       await deactivate();

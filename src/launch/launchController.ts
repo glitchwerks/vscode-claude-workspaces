@@ -647,11 +647,16 @@ export class LaunchController {
     }
     const sameRoots = workspace.rootIds.length === current.rootIds.length &&
       current.rootIds.every((id, index) => workspace.rootIds[index] === id);
+    // The planner needs the saved default to warn when its folder was removed.
+    const launchConfig = sameRoots ? config : {
+      ...reconcileConfig(config, current.rootIds),
+      defaultRootOverride: config.defaultRootOverride
+    };
     const executable = this.dependencies.executable()?.trim() || undefined;
     const result = await planLaunch(
       request,
       current.roots,
-      sameRoots ? config : reconcileConfig(config, current.rootIds),
+      launchConfig,
       executable,
       process.env,
       this.dependencies.availability
