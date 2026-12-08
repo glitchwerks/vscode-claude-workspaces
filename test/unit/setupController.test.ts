@@ -81,6 +81,24 @@ const roots = [
 ];
 
 describe("SetupController", () => {
+  it("keeps saved imports through legacy pending setup and transient folder changes", async () => {
+    const [alpha, beta] = roots.map(({ id }) => id);
+    const saved = {
+      schemaVersion: 2 as const, configuredRoots: [alpha!, beta!], defaultRootOverride: beta!,
+      autoDefaultRootImport: true, sharedImportRootIds: [beta!],
+      importsByRoot: { [alpha!]: [beta!], [beta!]: [] }
+    };
+    const state = new InMemoryMemento(saved);
+    await state.update("claudeWorkspaces.setupPending", true);
+    const controller = new SetupController(new ConfigurationStore(state, () => undefined), {
+      edit: async () => undefined
+    });
+    await controller.ensureConfigured(roots.slice(0, 1));
+    assert.deepEqual(await controller.ensureConfigured(roots), saved);
+    await controller.configure(roots);
+    assert.deepEqual(await controller.ensureConfigured(roots), saved);
+  });
+
   it("opens a requested editor after a background load and preserves saved choices on cancel", async () => {
     const store = new ConfigurationStore(new InMemoryMemento(), () => undefined);
     const ids = roots.map(({ id }) => id);

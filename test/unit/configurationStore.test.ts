@@ -24,6 +24,24 @@ function configuredState(): object {
 }
 
 describe("ConfigurationStore", () => {
+  it("stores a configuration and completes setup in one workspace-state write", async () => {
+    const keys: string[] = [];
+    class RecordingMemento extends InMemoryMemento {
+      override async update(key: string, value: unknown): Promise<void> {
+        keys.push(key);
+        return super.update(key, value);
+      }
+    }
+    const state = new RecordingMemento();
+    const store = new ConfigurationStore(state, () => undefined);
+    await store.load([alpha, beta]);
+    keys.length = 0;
+    const draft = { ...createSafeConfig([alpha, beta]), sharedImportRootIds: [beta] };
+    await store.save(draft);
+    assert.deepEqual(keys, ["claudeWorkspaces.config"]);
+    assert.deepEqual(await store.load([alpha, beta]), { config: draft, needsSetup: false });
+  });
+
   it("creates initial defaults and requests setup when state is missing", async () => {
     const store = new ConfigurationStore(new InMemoryMemento(), () => undefined);
 

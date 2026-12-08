@@ -130,6 +130,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     readonly save: (config: WorkspaceConfig) => Promise<WorkspaceConfig>;
     readonly resolve: (config: WorkspaceConfig | undefined) => void;
     saving: boolean;
+    invalidated: boolean;
   } | undefined;
   private readonly providerSubscriptions: vscode.Disposable[] = [];
   private readonly viewSubscriptions: vscode.Disposable[] = [];
@@ -299,7 +300,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
           roots: roots.map(({ id, label }) => ({ id, label })),
           config
         },
-        save, resolve, saving: false
+        save, resolve, saving: false, invalidated: false
       };
       this.post(this.workspaceConfiguration.snapshot);
     });
@@ -308,8 +309,12 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   /** Discards the current draft when its view or folder snapshot is retired. */
   cancelWorkspaceConfiguration(): void {
     const editor = this.workspaceConfiguration;
-    if (editor !== undefined && !editor.saving) {
-      this.finishWorkspaceConfiguration(editor.snapshot.requestId);
+    if (editor !== undefined) {
+      if (editor.saving) {
+        editor.invalidated = true;
+      } else {
+        this.finishWorkspaceConfiguration(editor.snapshot.requestId);
+      }
     }
   }
 
@@ -332,7 +337,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       this.finishWorkspaceConfiguration(requestId, await editor.save(config));
     } catch {
       editor.saving = false;
-      if (this.view === undefined || !this.view.visible) {
+      if (editor.invalidated || this.view === undefined || !this.view.visible) {
         this.cancelWorkspaceConfiguration();
       } else {
         this.post({ type: "workspaceConfigurationError", requestId });

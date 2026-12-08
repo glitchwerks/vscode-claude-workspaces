@@ -7,7 +7,8 @@ import {
 } from "./workspaceConfig";
 
 const CONFIGURATION_KEY = "claudeWorkspaces.config";
-const SETUP_PENDING_KEY = "claudeWorkspaces.setupPending";
+const LEGACY_SETUP_PENDING_KEY = "claudeWorkspaces.setupPending";
+type SetupStatus = "initial" | "review" | "recovery" | "complete";
 
 /** Minimal workspace-state interface needed by the configuration store. */
 export interface MementoLike {
@@ -45,33 +46,33 @@ export class ConfigurationStore {
     const rawConfig = this.memento.get<unknown>(CONFIGURATION_KEY);
     const parsed = parseWorkspaceConfig(rawConfig);
     if (parsed === undefined) {
-      const config = { ...createSafeConfig(rootIds), autoDefaultRootImport: rawConfig === undefined };
+      const config = createSafeConfig(rootIds);
+      const initial = rawConfig === undefined;
       if (rawConfig !== undefined) {
         this.logError("Discarded invalid Claude Workspaces configuration.");
       }
-      await this.markSetupPending();
-      await this.saveConfig(config);
-      return { config, needsSetup: true };
+      await this.saveConfig(config, initial ? "initial" : "recovery");
+      return { config: { ...config, autoDefaultRootImport: initial }, needsSetup: true };
     }
 
     const rootsChanged = !hasSameOrder(parsed.configuredRoots, rootIds);
-    const needsSetup =
-      (rootsChanged && reviewRootChanges) || this.memento.get<boolean>(SETUP_PENDING_KEY) === true;
+    const status = setupStatusOf(rawConfig) ??
+      (this.memento.get<boolean>(LEGACY_SETUP_PENDING_KEY) === true ? "review" : "complete");
+    const needsSetup = status === "initial" || status === "recovery" ||
+      (reviewRootChanges && (rootsChanged || status === "review"));
     const config = reconcileConfig(parsed, rootIds);
-    if (rootsChanged && reviewRootChanges) {
-      await this.markSetupPending();
+    if (reviewRootChanges && rootsChanged) {
+      await this.saveConfig(config, status === "complete" ? "review" : status);
+    } else if (typeof rawConfig === "object" && rawConfig !== null &&
+      "schemaVersion" in rawConfig && rawConfig.schemaVersion === 1) {
+      await this.saveConfig(parsed, status);
     }
-    if (rootsChanged || (typeof rawConfig === "object" && rawConfig !== null &&
-      "schemaVersion" in rawConfig && rawConfig.schemaVersion === 1)) {
-      await this.saveConfig(config);
-    }
-    return { config, needsSetup };
+    return { config: status === "initial" ? { ...config, autoDefaultRootImport: true } : config, needsSetup };
   }
 
   /** Saves a configuration as workspace-local extension state. */
   async save(config: WorkspaceConfig): Promise<void> {
-    await this.saveConfig(config);
-    await this.memento.update(SETUP_PENDING_KEY, false);
+    await this.saveConfig(config, "complete");
   }
 
   /** Resets workspace-local configuration to safe defaults for current roots. */
@@ -81,13 +82,19 @@ export class ConfigurationStore {
     return config;
   }
 
-  private async markSetupPending(): Promise<void> {
-    await this.memento.update(SETUP_PENDING_KEY, true);
+  private async saveConfig(config: WorkspaceConfig, status: SetupStatus): Promise<void> {
+    const record = status === "complete" && this.memento.get<boolean>(LEGACY_SETUP_PENDING_KEY) !== true
+      ? config
+      : { ...config, setupStatus: status };
+    await this.memento.update(CONFIGURATION_KEY, record);
   }
+}
 
-  private async saveConfig(config: WorkspaceConfig): Promise<void> {
-    await this.memento.update(CONFIGURATION_KEY, config);
-  }
+function setupStatusOf(value: unknown): SetupStatus | undefined {
+  const status = typeof value === "object" && value !== null && "setupStatus" in value
+    ? value.setupStatus : undefined;
+  return status === "initial" || status === "review" || status === "recovery" || status === "complete"
+    ? status : undefined;
 }
 
 /** Returns whether both root lists have the same identifiers in the same order. */

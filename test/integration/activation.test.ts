@@ -1610,6 +1610,19 @@ describe("session panel provider", () => {
       harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
       assert.deepEqual(await pending, draft);
       assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationClose", requestId });
+
+      let rejectSave!: (error: Error) => void;
+      const invalidated = panel.editWorkspaceConfiguration(roots, draft, () =>
+        new Promise<never>((_resolve, reject) => { rejectSave = reject; }));
+      const reopened = decodeHostMessage(posted.at(-1));
+      assert.ok(reopened.ok && reopened.value.type === "workspaceConfigurationOpen");
+      const reopenedId = reopened.value.requestId;
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId: reopenedId, config: draft });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      panel.cancelWorkspaceConfiguration();
+      rejectSave(new Error("Write failed after workspace folders changed"));
+      assert.equal(await invalidated, undefined);
+      assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationClose", requestId: reopenedId });
     } finally {
       panel.dispose(); store.dispose(); sessionChanges.dispose(); receivedData.dispose();
     }

@@ -96,7 +96,7 @@ export class SetupController {
    */
   async configure(roots: readonly WorkspaceSetupRoot[]): Promise<WorkspaceConfig> {
     return this.runSetup(roots, true, async () => {
-      const current = (await this.store.load(roots.map(({ id }) => id))).config;
+      const current = (await this.store.load(roots.map(({ id }) => id), !("edit" in this.picker))).config;
       return this.configureNow(roots, current, async () => current);
     });
   }

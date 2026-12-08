@@ -87,6 +87,7 @@ function openConfiguration(document: Document, { requestId, roots, config }: Ope
   defaultFolder.value = config.defaultRootOverride ?? "";
   defaultLabel.append(defaultFolder);
   const autoDefault = checkbox("Automatically include the default folder", config.autoDefaultRootImport);
+  autoDefault.label.title = "If the configured default is unavailable at launch, the first available workspace folder is used.";
   defaults.append(defaultLabel, autoDefault.label);
 
   const columns = element("div");
@@ -98,6 +99,11 @@ function openConfiguration(document: Document, { requestId, roots, config }: Ope
   count.setAttribute("aria-live", "polite");
   const search = element("input");
   search.type = "search";
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+    }
+  });
   search.placeholder = "Find a folder…";
   search.setAttribute("aria-label", "Find a folder to include");
   const sharedList = element("div");

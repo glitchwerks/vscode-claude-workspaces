@@ -1106,6 +1106,50 @@ describe("managed lifecycle", () => {
     }
   });
 
+  it("excludes a workspace folder removed while a launch waits for configuration", async () => {
+    const h = resumeLifecycleHarness();
+    const roots = h.dependencies.workspace.workspaceFolders;
+    const docs = folder("docs", "file:///projects/docs", 1);
+    roots.push(docs);
+    const ids = roots.map((root) => root.uri.toString(true));
+    const staleConfig = {
+      schemaVersion: 2 as const, configuredRoots: ids, autoDefaultRootImport: false,
+      sharedImportRootIds: [ids[1]!],
+      importsByRoot: { [ids[0]!]: [ids[1]!], [ids[1]!]: [] }
+    };
+    let requested!: () => void;
+    const waiting = new Promise<void>((resolve) => { requested = resolve; });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    let loads = 0;
+    try {
+      await activateWithDependencies(h.createContext(), {
+        ...h.dependencies,
+        setup: {
+          configure: async () => undefined,
+          ensureConfigured: async () => {
+            if (++loads > 1) {
+              requested();
+              await hold;
+            }
+            return staleConfig;
+          }
+        }
+      });
+      const launching = h.commands.run(commandIds.newSession);
+      await waiting;
+      roots.pop();
+      release();
+      await launching;
+      assert.ok(h.ptys.spawnedSpecs[0]);
+      assert.equal(h.ptys.spawnedSpecs[0].args.includes("--add-dir"), false);
+    } finally {
+      release();
+      await deactivate();
+      h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
+    }
+  });
+
   it("launches only owned PTYs through commands and shuts down the remaining owned PTYs", async () => {
     // The current activation uses inert command handlers, so this proves the live SessionManager wiring.
     const commands = new CommandRegistry();

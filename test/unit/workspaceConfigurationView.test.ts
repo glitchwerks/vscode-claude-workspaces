@@ -66,6 +66,10 @@ describe("Workspace configuration", () => {
     doc.querySelector<HTMLButtonElement>('[data-action="clear-all-imports"]')!.click();
     assert.match(frontend.textContent!, /No imports/);
     assert.equal(doc.querySelector<HTMLInputElement>('[data-shared-root="docs"]')!.checked, false);
+    const search = doc.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const enter = new dom.window.KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    search.dispatchEvent(enter);
+    assert.equal(enter.defaultPrevented, true);
     doc.querySelector<HTMLButtonElement>('[data-action="cancel"]')!.click();
     assert.deepEqual(messages, [{ type: "workspaceConfigurationCancel", requestId: "request" }]);
     dom.window.close();

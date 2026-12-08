@@ -14,6 +14,7 @@ import {
   type RendererWindow
 } from "../../src/panel/webview/renderer";
 import { decodeHostMessage, savedReplySessionIdentity, type TerminalFontMetrics, type WebviewMessage } from "../../src/panel/protocol";
+import { createWorkspaceConfigurationView } from "../../src/panel/webview/workspaceConfiguration";
 import type { ManagedSessionSnapshot } from "../../src/sessions/sessionTypes";
 import { createComposerView, type ComposerView, type ComposerViewOptions } from "../../src/panel/webview/composer/view";
 import { composerFirstUuid, composerSecondUuid, composerSession } from "../support/composerHarness";
@@ -2955,6 +2956,7 @@ describe("companion browser bootstrap",()=>{
       runInNewContext(compiled,{exports:{},require:(name:string)=>{
         if(name==="./renderer")return {createSessionRenderer:(value:Record<string,unknown>)=>{options=value;return {handleMessage:()=>{}};}};
         if(name==="../protocol")return {decodeHostMessage};
+        if(name==="./workspaceConfiguration")return {createWorkspaceConfigurationView};
         return {};
       },document,crypto:{randomUUID:()=>{uuids++;return "88888888-8888-4888-8888-888888888888";}},
       acquireVsCodeApi:()=>({postMessage:()=>{},getState:()=>undefined,setState:()=>{}}),
