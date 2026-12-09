@@ -35,11 +35,22 @@ the extension host’s PATH or configured with `claudeWorkspaces.claudeExecutabl
 ## Configuration
 
 Claude Workspaces stores its configuration in VS Code's workspace-local extension
-state; it never writes to the `.code-workspace` file. On first use, and whenever
-the ordered workspace folder set changes, it prompts for an optional default root,
-automatic default-root imports, and directed cross-root imports. Dismissing the
-prompt keeps the first workspace folder as the effective default and disables
-every cross-root import.
+state, separate from the `.code-workspace` file. The setup dialog opens on first
+use. If you cancel initial setup, sessions use the first available workspace
+folder by default and cross-folder imports are disabled.
+
+After setup, Claude Workspaces uses the current folder list as folders are added,
+removed, or reordered. These folder changes never reopen setup on their own
+(this is intentional). Open **Configure Workspace…** to review or change saved
+rules. **Cancel** discards edits to an existing configuration. An interrupted
+setup from an earlier version may prompt you to confirm its suggested automatic
+default-folder import. If you dismiss that confirmation it is asked again after the
+window reloads.
+
+Hiding the Claude Workspaces panel keeps an open configuration editor
+and its unsaved draft; the editor is restored when the panel is shown again. A
+session launch requested while the editor is open waits (queued) until you save or
+cancel the editor, then proceeds.
 
 For Claude Code installations that support UUID-backed sessions, the same
 workspace-local extension state stores resumable-session metadata: the Claude
@@ -234,25 +245,29 @@ HTTP and HTTPS links in session output can be opened through VS Code with
 Ctrl+click on Windows/Linux or Cmd+click on macOS. A regular click remains
 available for terminal text selection.
 
-Use **Configure Workspace…** to select an optional default root, choose whether
-other folders automatically include it, and select directed cross-root imports.
-**Automatically include the default root** is enabled for newly configured
-workspaces. **Use only selected imports** disables that convenience default;
-explicitly selected imports still apply. Existing saved configurations migrate
-with automatic imports disabled and their directed imports preserved.
+Open **Configure Workspace…** from the Claude Workspaces panel or the Command
+Palette. The dialog shows your saved default folder and imports in one place.
 
-Automatic imports follow the current effective default root, including the
-first available folder when the configured override is unavailable. Sessions
-started in that root do not import themselves, and explicitly selecting the
-default root does not add it twice. The automatic policy is stored separately
-from directed imports, so switching it off leaves those selections intact.
+- **Default folder** selects a specific folder or uses the first available
+  workspace folder. **Automatically include the default folder** shares that
+  folder with sessions started in the other folders. When the configured default
+  is unavailable, the rule follows the first available folder.
+- **Include in every other folder** is a searchable checklist. If you check
+  `docs`, sessions started in any other workspace folder import `docs`
+  automatically, including folders you add later.
+- **Session imports** shows each session folder's automatic and manual import
+  counts. Expand a folder and toggle individual imports to edit its manual
+  selections. An import that is both automatic and manual stays selected if you
+  turn off the automatic rule.
+- **Clear imports** clears the expanded folder's manual selections. Automatic
+  imports follow the settings above. **Clear all folders’ imports** clears every
+  manual selection, every shared-folder selection, and the automatic default
+  rule. Your default folder selection is preserved.
 
-Reopening the command highlights the saved default root and automatic-import
-option and checks each saved import that is still part of the workspace, so you
-can adjust the current configuration instead of rebuilding it. Cancelling any picker keeps
-the previously saved configuration unchanged. A launch starts Claude in its
-selected root and passes each enabled available import as a separate `--add-dir`
-argument.
+Choose **Save changes** to apply the draft or **Cancel** to discard it. Existing
+saved configurations retain their defaults and manual selections. Each launch
+adds one `--add-dir` argument per available import, skipping the session folder
+itself and combining duplicate selections.
 
 ## Prompt composer
 

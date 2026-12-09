@@ -3,7 +3,7 @@ import type { ManagedSessionSnapshot } from "../sessions/sessionTypes";
 import { isCanonicalUuid } from "../sessions/resumableSessionValidation";
 import type { WorkspaceSetupService, ClaudeWorkspacesCommandId } from "../activation";
 import type { WorkspaceSetupRoot } from "../config/setupController";
-import type { WorkspaceConfig } from "../config/workspaceConfig";
+import { reconcileConfig, type WorkspaceConfig } from "../config/workspaceConfig";
 import type { ExtensionCommandsApi, ExtensionNotificationsApi } from "../extension";
 import type { OutputLogger } from "../logging/outputLogger";
 import type { SessionManager } from "../sessions/sessionManager";
@@ -638,11 +638,25 @@ export class LaunchController {
       return undefined;
     }
     const config = await this.dependencies.setup.ensureConfigured(workspace.roots) as WorkspaceConfig;
+    const current = this.dependencies.currentWorkspace();
+    if (!current.isEligible) {
+      if (resume !== undefined) {
+        this.reportResumeFailure(resume.claudeSessionId, true);
+      }
+      return undefined;
+    }
+    const sameRoots = workspace.rootIds.length === current.rootIds.length &&
+      current.rootIds.every((id, index) => workspace.rootIds[index] === id);
+    // The planner needs the saved default to warn when its folder was removed.
+    const launchConfig = sameRoots ? config : {
+      ...reconcileConfig(config, current.rootIds),
+      defaultRootOverride: config.defaultRootOverride
+    };
     const executable = this.dependencies.executable()?.trim() || undefined;
     const result = await planLaunch(
       request,
-      workspace.roots,
-      config,
+      current.roots,
+      launchConfig,
       executable,
       process.env,
       this.dependencies.availability

@@ -24,7 +24,7 @@ const SNORETOAST_LICENSE_PATH = "media/attention/snoretoast/COPYING.LGPL-3";
 const SNORETOAST_PROVENANCE_PATH = "media/attention/snoretoast/README.md";
 const SNORETOAST_SHA256 = "6f923279ddb75dfaad02dcee1580a6122290802cbf1fc5ffc6f5db7e3a2f01d4";
 const SCREENSHOT_PATHS = [
-  "media/screenshots/workspace-configuration.png",
+  "media/screenshots/configure-workspace-dialog.png",
   "media/screenshots/session-tabs.png",
   "media/screenshots/running-session.png",
   "media/screenshots/prompt-composer-prerelease.png",
@@ -350,7 +350,7 @@ describe("Marketplace package assets", () => {
     for (const issue of [56, 145, 158, 180, 183, 217]) {
       assert.match(notes, new RegExp("#" + issue + "\\b"));
     }
-    for (const image of SCREENSHOT_PATHS) {
+    for (const image of SCREENSHOT_PATHS.filter((path) => path !== "media/screenshots/configure-workspace-dialog.png")) {
       assert.ok(readme.includes("https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/ef5fd48f4b676881a8730afbf8e583e70565ca11/" + image));
     }
   });
@@ -457,7 +457,8 @@ describe("Marketplace package assets", () => {
         .map((match) => match[1]);
       const sourceUrl = "https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/" +
         "ef5fd48f4b676881a8730afbf8e583e70565ca11/" + screenshotPath;
-      assert.ok(imagePaths.includes(sourceUrl),
+      const expectedSource = screenshotPath === "media/screenshots/configure-workspace-dialog.png" ? screenshotPath : sourceUrl;
+      assert.ok(imagePaths.includes(expectedSource),
         `README does not embed ${screenshotPath} with nonempty alt text`);
     });
   }

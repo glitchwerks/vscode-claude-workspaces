@@ -54,7 +54,10 @@ windows and untitled workspaces are not supported.
 Choose a default folder and directed imports so Claude can work across your
 frontend, backend, and documentation.
 
-![Workspace configuration choosing cross-folder imports for a sample workspace](https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/ef5fd48f4b676881a8730afbf8e583e70565ca11/media/screenshots/workspace-configuration.png)
+Open **Configure Workspace…** in the Claude Workspaces panel to edit saved
+imports and choose folders to include automatically in every other folder.
+
+![Configure Workspace dialog with automatic and per-session folder imports](media/screenshots/configure-workspace-dialog.png)
 
 ### Switch sessions and resume conversations
 
