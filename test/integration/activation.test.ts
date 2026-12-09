@@ -15,13 +15,9 @@ import {
 } from "../../src/activation";
 import {
   activateWithDependencies,
-  createWorkspaceSetupPicker,
   deactivate
 } from "../../src/extension";
-import type {
-  ExtensionActivationDependencies,
-  WorkspaceSetupQuickInputApi
-} from "../../src/extension";
+import type { ExtensionActivationDependencies } from "../../src/extension";
 import { createSafeConfig } from "../../src/config/workspaceConfig";
 import { decodeHostMessage } from "../../src/panel/protocol";
 import { OutputLogger } from "../../src/logging/outputLogger";
@@ -622,55 +618,6 @@ describe("activation boundary", () => {
       context.subscriptions.forEach((subscription) => subscription.dispose());
       await rm(storagePath, { recursive: true, force: true });
     }
-  });
-
-  it("preselects the saved default root in the VS Code QuickPick", async () => {
-    const harness = setupQuickPickHarness();
-    const picker = createWorkspaceSetupPicker({
-      showQuickPick: async () => [],
-      createQuickPick: () => harness.quickPick
-    });
-    const roots = [
-      { id: "file:///alpha", label: "Alpha" },
-      { id: "file:///beta", label: "Beta" }
-    ];
-
-    const resultPromise = picker.chooseDefaultRoot(roots, "file:///beta");
-
-    assert.deepEqual(
-      harness.quickPick.activeItems.map(({ rootId }) => rootId),
-      ["file:///beta"]
-    );
-    harness.accept(
-      harness.quickPick.items.find(({ rootId }) => rootId === "file:///beta")!
-    );
-    assert.equal(await resultPromise, "file:///beta");
-  });
-
-  it("checks the saved imports in the VS Code multi-select QuickPick", async () => {
-    let displayedItems: readonly vscode.QuickPickItem[] = [];
-    const picker = createWorkspaceSetupPicker({
-      showQuickPick: async (items) => {
-        displayedItems = items;
-        return items.filter(({ picked }) => picked);
-      },
-      createQuickPick: () => setupQuickPickHarness().quickPick
-    });
-
-    const selected = await picker.chooseImports(
-      { id: "file:///alpha", label: "Alpha" },
-      [
-        { id: "file:///beta", label: "Beta" },
-        { id: "file:///gamma", label: "Gamma" }
-      ],
-      ["file:///gamma"]
-    );
-
-    assert.deepEqual(displayedItems.map(({ label, picked }) => ({ label, picked })), [
-      { label: "Beta", picked: false },
-      { label: "Gamma", picked: true }
-    ]);
-    assert.deepEqual(selected, ["file:///gamma"]);
   });
 
   it("loads and owns the workspace-local resumable session store", async () => {
@@ -1623,6 +1570,63 @@ describe("session panel provider", () => {
       rejectSave(new Error("Write failed after workspace folders changed"));
       assert.equal(await invalidated, undefined);
       assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationClose", requestId: reopenedId });
+    } finally {
+      panel.dispose(); store.dispose(); sessionChanges.dispose(); receivedData.dispose();
+    }
+  });
+
+  it("keeps the workspace configuration draft alive while the panel is hidden and restores it on show", async () => {
+    const store = new ResumableSessionStore(new MemoryMemento(), () => undefined);
+    const sessionChanges = new vscode.EventEmitter<readonly ManagedSessionSnapshot[]>();
+    const receivedData = new vscode.EventEmitter<SessionDataEvent>();
+    const posted: unknown[] = [];
+    const harness = resolvedPanelView(posted, true);
+    const panel = new SessionPanelProvider({
+      extensionUri: vscode.Uri.file("C:/extensions/claude-workspaces"),
+      terminalFont: { fontFamily: "monospace", fontSize: 14, letterSpacing: 0, lineHeight: 1 },
+      sessions: { sessions: [], activeSessionId: undefined,
+        onDidChangeSessions: sessionChanges.event, onDidReceiveData: receivedData.event },
+      resumableSessions: store, actions: panelActions([])
+    });
+    try {
+      const roots = [{ id: "file:///alpha", label: "Alpha" }, { id: "file:///docs", label: "Docs" }]
+        .map((root) => ({ ...root, uri: vscode.Uri.parse(root.id) }));
+      const config = createSafeConfig(roots.map(({ id }) => id));
+      let saved: unknown;
+      let settled = false;
+      const pending = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+        saved = draft;
+        return draft;
+      });
+      void pending.then(() => { settled = true; });
+      panel.resolveWebviewView(harness.view);
+      harness.receivedMessage.fire({ type: "ready" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const open = decodeHostMessage(posted.find((m) =>
+        (m as { type?: string }).type === "workspaceConfigurationOpen"));
+      assert.ok(open.ok && open.value.type === "workspaceConfigurationOpen");
+      const { requestId } = open.value;
+
+      const countBeforeHide = posted.length;
+      harness.setVisible(false);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(settled, false, "hiding the panel must not resolve the pending editor");
+      assert.equal(
+        posted.slice(countBeforeHide).some((m) => (m as { type?: string }).type === "workspaceConfigurationClose"),
+        false, "hiding the panel must not post a close message");
+
+      harness.setVisible(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const reposted = posted.slice(countBeforeHide).filter((m) =>
+        (m as { type?: string }).type === "workspaceConfigurationOpen");
+      assert.equal(reposted.length, 1, "showing the panel re-posts the editor snapshot");
+      assert.equal((reposted[0] as { requestId: string }).requestId, requestId);
+      assert.equal(settled, false);
+
+      const draft = { ...config, sharedImportRootIds: ["file:///docs"] };
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
+      assert.deepEqual(await pending, draft);
+      assert.deepEqual(saved, draft);
     } finally {
       panel.dispose(); store.dispose(); sessionChanges.dispose(); receivedData.dispose();
     }
@@ -2880,40 +2884,6 @@ describe("session panel provider", () => {
     panel.dispose();
   });
 });
-
-type SetupQuickPick = ReturnType<WorkspaceSetupQuickInputApi["createQuickPick"]>;
-type SetupQuickPickItem = SetupQuickPick["items"][number];
-
-/** Creates a controllable VS Code QuickPick boundary for setup adapter tests. */
-function setupQuickPickHarness(): {
-  readonly quickPick: SetupQuickPick;
-  accept(item: SetupQuickPickItem): void;
-} {
-  const accepted = new vscode.EventEmitter<void>();
-  const hidden = new vscode.EventEmitter<void>();
-  const state = {
-    items: [] as readonly SetupQuickPickItem[],
-    activeItems: [] as readonly SetupQuickPickItem[],
-    selectedItems: [] as readonly SetupQuickPickItem[],
-    placeholder: undefined as string | undefined,
-    onDidAccept: accepted.event,
-    onDidHide: hidden.event,
-    show: () => undefined,
-    hide: () => hidden.fire(),
-    dispose: () => {
-      accepted.dispose();
-      hidden.dispose();
-    }
-  };
-
-  return {
-    quickPick: state as unknown as SetupQuickPick,
-    accept: (item) => {
-      state.selectedItems = [item];
-      accepted.fire();
-    }
-  };
-}
 
 /** Creates a complete managed-session fixture without relying on the implementation under test. */
 function panelSession(): ManagedSessionSnapshot {

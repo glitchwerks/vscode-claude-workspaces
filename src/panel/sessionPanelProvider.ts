@@ -227,9 +227,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
           if (this.workspaceConfiguration !== undefined) {
             this.post(this.workspaceConfiguration.snapshot);
           }
-        } else {
-          this.cancelWorkspaceConfiguration();
         }
+        // Hiding keeps the pending configuration draft alive; showing re-posts it above.
       }
     });
     if (visibilitySubscription !== undefined) {

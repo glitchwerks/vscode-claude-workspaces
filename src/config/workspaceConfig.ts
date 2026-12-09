@@ -155,5 +155,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Returns whether a value is an array of URI root identifiers. */
 function isRootIdList(value: unknown): value is readonly RootId[] {
+  // Array.from normalizes sparse arrays (holes become undefined) so they fail the string check.
   return Array.isArray(value) && Array.from(value).every((entry) => typeof entry === "string");
 }

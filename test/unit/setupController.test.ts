@@ -1,77 +1,27 @@
 import assert from "node:assert/strict";
 
 import { ConfigurationStore } from "../../src/config/configurationStore";
-import { SetupController } from "../../src/config/setupController";
+import { SetupController, type WorkspaceSetupEditor } from "../../src/config/setupController";
+import type { WorkspaceConfig } from "../../src/config/workspaceConfig";
 import { InMemoryMemento } from "../support/inMemoryMemento";
 
-class RecordingPicker {
-  async chooseDefaultRootImport(initialSelection: boolean): Promise<boolean> {
-    return initialSelection;
-  }
-  defaultSelections = 0;
-  importSelections = 0;
-  readonly defaultInitialSelections: Array<string | null | undefined> = [];
-  readonly importInitialSelections: Array<readonly string[] | undefined> = [];
-  readonly defaultChoices: Array<string | null | undefined>;
-  readonly importChoices: Array<readonly string[] | undefined>;
+type SaveConfig = (value: WorkspaceConfig) => Promise<WorkspaceConfig>;
 
+/** Editor double that records each draft it is offered and answers from a script. */
+class RecordingEditor implements WorkspaceSetupEditor {
+  edits = 0;
+  readonly drafts: WorkspaceConfig[] = [];
+
+  /** @param respond - Returns the config to save, or undefined to dismiss the editor. */
   constructor(
-    defaultChoices: Array<string | null | undefined> = [null],
-    importChoices: Array<readonly string[] | undefined> = []
-  ) {
-    this.defaultChoices = defaultChoices;
-    this.importChoices = importChoices;
-  }
+    private readonly respond: (draft: WorkspaceConfig, save: SaveConfig) => Promise<WorkspaceConfig | undefined> =
+      (draft, save) => save(draft)
+  ) {}
 
-  async chooseDefaultRoot(
-    _roots?: readonly unknown[],
-    initialSelection?: string | null
-  ): Promise<string | null | undefined> {
-    this.defaultSelections += 1;
-    this.defaultInitialSelections.push(initialSelection);
-    return this.defaultChoices.shift();
-  }
-
-  async chooseImports(
-    _source?: unknown,
-    _targets?: readonly unknown[],
-    initialSelection?: readonly string[]
-  ): Promise<readonly string[] | undefined> {
-    this.importSelections += 1;
-    this.importInitialSelections.push(initialSelection);
-    return this.importChoices.length === 0 ? [] : this.importChoices.shift();
-  }
-}
-
-class DeferredPicker {
-  async chooseDefaultRootImport(initialSelection: boolean): Promise<boolean> {
-    return initialSelection;
-  }
-  defaultSelections = 0;
-  private releaseFirstSelection: (() => void) | undefined;
-  private resolveFirstSelection: (value: null) => void = () => undefined;
-  readonly firstSelectionStarted = new Promise<void>((resolve) => {
-    this.releaseFirstSelection = resolve;
-  });
-  private readonly firstSelection = new Promise<null>((resolve) => {
-    this.resolveFirstSelection = resolve;
-  });
-
-  async chooseDefaultRoot(): Promise<null> {
-    this.defaultSelections += 1;
-    if (this.defaultSelections === 1) {
-      this.releaseFirstSelection?.();
-      return this.firstSelection;
-    }
-    return null;
-  }
-
-  async chooseImports(): Promise<readonly string[]> {
-    return [];
-  }
-
-  release(): void {
-    this.resolveFirstSelection(null);
+  async edit(_roots: readonly unknown[], current: WorkspaceConfig, save: SaveConfig): Promise<WorkspaceConfig | undefined> {
+    this.edits += 1;
+    this.drafts.push(current);
+    return this.respond(current, save);
   }
 }
 
@@ -159,73 +109,63 @@ describe("SetupController", () => {
   });
 
   it("opens setup on first activation", async () => {
-    const picker = new RecordingPicker();
+    const editor = new RecordingEditor();
     const controller = new SetupController(
       new ConfigurationStore(new InMemoryMemento(), () => undefined),
-      picker
+      editor
     );
 
     await controller.ensureConfigured(roots);
 
-    assert.equal(picker.defaultSelections, 1);
-    assert.equal(picker.importSelections, 2);
-    assert.deepEqual(picker.defaultInitialSelections, [null]);
-    assert.deepEqual(picker.importInitialSelections, [[], []]);
+    assert.equal(editor.edits, 1);
+    assert.deepEqual(editor.drafts[0]?.configuredRoots, ["file:///alpha", "file:///beta"]);
   });
 
   it("does not reopen setup when roots are unchanged", async () => {
-    const picker = new RecordingPicker([null]);
+    const editor = new RecordingEditor();
     const controller = new SetupController(
       new ConfigurationStore(new InMemoryMemento(), () => undefined),
-      picker
+      editor
     );
 
     await controller.ensureConfigured(roots);
     await controller.ensureConfigured(roots);
 
-    assert.equal(picker.defaultSelections, 1);
-    assert.equal(picker.importSelections, 2);
+    assert.equal(editor.edits, 1);
   });
 
-  it("reopens setup when root order changes", async () => {
-    const picker = new RecordingPicker([null, null]);
-    const controller = new SetupController(
-      new ConfigurationStore(new InMemoryMemento(), () => undefined),
-      picker
-    );
-
-    await controller.ensureConfigured(roots);
-    await controller.ensureConfigured([...roots].reverse());
-
-    assert.equal(picker.defaultSelections, 2);
-    assert.equal(picker.importSelections, 4);
-  });
-
-  it("serializes setup so the newest root snapshot remains persisted", async () => {
+  it("serializes setup so a second request waits for the open editor", async () => {
     const memento = new InMemoryMemento();
-    const picker = new DeferredPicker();
-    const controller = new SetupController(
-      new ConfigurationStore(memento, () => undefined),
-      picker
-    );
+    let releaseFirst: () => void = () => undefined;
+    let firstStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => { firstStarted = resolve; });
+    const editor = new RecordingEditor(async (draft, save) => {
+      if (editor.edits === 1) {
+        firstStarted();
+        await new Promise<void>((resolve) => { releaseFirst = resolve; });
+      }
+      return save(draft);
+    });
+    const controller = new SetupController(new ConfigurationStore(memento, () => undefined), editor);
 
     const firstSetup = controller.ensureConfigured(roots);
-    await picker.firstSelectionStarted;
+    await started;
 
-    const reversedRoots = [...roots].reverse();
-    const secondSetup = controller.ensureConfigured(reversedRoots);
+    const secondSetup = controller.ensureConfigured([...roots].reverse());
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const selectionsBeforeRelease = picker.defaultSelections;
+    const editsBeforeRelease = editor.edits;
 
-    picker.release();
+    releaseFirst();
     await Promise.all([firstSetup, secondSetup]);
 
-    assert.equal(selectionsBeforeRelease, 1);
+    assert.equal(editsBeforeRelease, 1);
+    // Folder-order changes alone never reopen setup, so the first save stays authoritative.
+    assert.equal(editor.edits, 1);
     assert.deepEqual(memento.storedValue(), {
       schemaVersion: 2,
       autoDefaultRootImport: true,
-      configuredRoots: ["file:///beta", "file:///alpha"],
-      importsByRoot: { "file:///beta": [], "file:///alpha": [] }
+      configuredRoots: ["file:///alpha", "file:///beta"],
+      importsByRoot: { "file:///alpha": [], "file:///beta": [] }
     });
   });
 
@@ -233,7 +173,7 @@ describe("SetupController", () => {
     const memento = new InMemoryMemento();
     const controller = new SetupController(
       new ConfigurationStore(memento, () => undefined),
-      new RecordingPicker([undefined])
+      new RecordingEditor(async () => undefined)
     );
 
     const config = await controller.ensureConfigured(roots);
@@ -247,25 +187,7 @@ describe("SetupController", () => {
     assert.deepEqual(memento.storedValue(), config);
   });
 
-  it("saves safe defaults when automatic setup is dismissed during imports", async () => {
-    const memento = new InMemoryMemento();
-    const controller = new SetupController(
-      new ConfigurationStore(memento, () => undefined),
-      new RecordingPicker([null], [undefined])
-    );
-
-    const config = await controller.ensureConfigured(roots);
-
-    assert.deepEqual(config, {
-      schemaVersion: 2,
-      autoDefaultRootImport: false,
-      configuredRoots: ["file:///alpha", "file:///beta"],
-      importsByRoot: { "file:///alpha": [], "file:///beta": [] }
-    });
-    assert.deepEqual(memento.storedValue(), config);
-  });
-
-  it("preserves saved configuration when explicit setup is dismissed during imports", async () => {
+  it("preserves saved configuration when explicit setup is dismissed", async () => {
     const savedConfig = {
       schemaVersion: 2 as const,
       autoDefaultRootImport: false,
@@ -279,7 +201,7 @@ describe("SetupController", () => {
     const memento = new InMemoryMemento(savedConfig);
     const controller = new SetupController(
       new ConfigurationStore(memento, () => undefined),
-      new RecordingPicker([null], [undefined])
+      new RecordingEditor(async () => undefined)
     );
 
     const config = await controller.configure(roots);
@@ -288,53 +210,7 @@ describe("SetupController", () => {
     assert.deepEqual(memento.storedValue(), savedConfig);
   });
 
-  it("preserves saved configuration when explicit setup is dismissed before imports", async () => {
-    const savedConfig = {
-      schemaVersion: 2 as const,
-      autoDefaultRootImport: false,
-      configuredRoots: ["file:///alpha", "file:///beta"],
-      defaultRootOverride: "file:///beta",
-      importsByRoot: {
-        "file:///alpha": ["file:///beta"],
-        "file:///beta": []
-      }
-    };
-    const memento = new InMemoryMemento(savedConfig);
-    const controller = new SetupController(
-      new ConfigurationStore(memento, () => undefined),
-      new RecordingPicker([undefined])
-    );
-
-    const config = await controller.configure(roots);
-
-    assert.deepEqual(config, savedConfig);
-    assert.deepEqual(memento.storedValue(), savedConfig);
-  });
-
-  it("preselects the saved default root and directed imports during explicit setup", async () => {
-    const savedConfig = {
-      schemaVersion: 2 as const,
-      autoDefaultRootImport: false,
-      configuredRoots: ["file:///alpha", "file:///beta"],
-      defaultRootOverride: "file:///beta",
-      importsByRoot: {
-        "file:///alpha": ["file:///beta"],
-        "file:///beta": []
-      }
-    };
-    const picker = new RecordingPicker(["file:///beta"], [["file:///beta"], []]);
-    const controller = new SetupController(
-      new ConfigurationStore(new InMemoryMemento(savedConfig), () => undefined),
-      picker
-    );
-
-    await controller.configure(roots);
-
-    assert.deepEqual(picker.defaultInitialSelections, ["file:///beta"]);
-    assert.deepEqual(picker.importInitialSelections, [["file:///beta"], []]);
-  });
-
-  it("preselects only saved selections that remain eligible after roots change", async () => {
+  it("offers saved choices that remain eligible after roots change", async () => {
     const savedConfig = {
       schemaVersion: 2 as const,
       autoDefaultRootImport: false,
@@ -346,65 +222,43 @@ describe("SetupController", () => {
         "file:///gamma": []
       }
     };
-    const picker = new RecordingPicker([null], [[], []]);
+    const editor = new RecordingEditor(async () => undefined);
     const controller = new SetupController(
       new ConfigurationStore(new InMemoryMemento(savedConfig), () => undefined),
-      picker
+      editor
     );
 
     await controller.configure([...roots].reverse());
 
-    assert.deepEqual(picker.defaultInitialSelections, [null]);
-    assert.deepEqual(picker.importInitialSelections, [[], ["file:///beta"]]);
+    assert.equal(editor.drafts[0]?.defaultRootOverride, undefined);
+    assert.deepEqual(editor.drafts[0]?.importsByRoot["file:///alpha"], ["file:///beta"]);
   });
 
-  it("reopens setup after a picker failure interrupts first activation", async () => {
+  it("reopens setup after an editor failure interrupts first activation", async () => {
     const memento = new InMemoryMemento();
     const failingController = new SetupController(
       new ConfigurationStore(memento, () => undefined),
-      {
-        chooseDefaultRootImport: async (value) => value,
-        chooseDefaultRoot: async () => {
-          throw new Error("picker failed");
-        },
-        chooseImports: async () => []
-      }
+      new RecordingEditor(async () => { throw new Error("editor failed"); })
     );
 
-    await assert.rejects(
-      failingController.ensureConfigured(roots),
-      /picker failed/
-    );
+    await assert.rejects(failingController.ensureConfigured(roots), /editor failed/);
 
-    const retryPicker = new RecordingPicker();
-    const retryController = new SetupController(
-      new ConfigurationStore(memento, () => undefined),
-      retryPicker
-    );
-    await retryController.ensureConfigured(roots);
+    const retryEditor = new RecordingEditor();
+    await new SetupController(new ConfigurationStore(memento, () => undefined), retryEditor)
+      .ensureConfigured(roots);
 
-    assert.equal(retryPicker.defaultSelections, 1);
-    assert.equal(retryPicker.importSelections, 2);
+    assert.equal(retryEditor.edits, 1);
   });
 
-  it("rejects unavailable roots and self-imports without saving them", async () => {
-    const unknownRootController = new SetupController(
-      new ConfigurationStore(new InMemoryMemento(), () => undefined),
-      new RecordingPicker(["file:///missing"])
-    );
-    const selfImportController = new SetupController(
-      new ConfigurationStore(new InMemoryMemento(), () => undefined),
-      new RecordingPicker([null], [["file:///alpha"]])
+  it("rejects drafts that do not match the current folders without saving them", async () => {
+    const memento = new InMemoryMemento();
+    const controller = new SetupController(
+      new ConfigurationStore(memento, () => undefined),
+      new RecordingEditor((draft, save) => save({ ...draft, configuredRoots: ["file:///missing"] }))
     );
 
-    await assert.rejects(
-      unknownRootController.configure(roots),
-      /selected default root is not in this workspace/
-    );
-    await assert.rejects(
-      selfImportController.configure(roots),
-      /Directed imports must target another workspace root/
-    );
+    await assert.rejects(controller.configure(roots), /current workspace folders/);
+    assert.deepEqual((memento.storedValue() as WorkspaceConfig).configuredRoots, roots.map(({ id }) => id));
   });
 
   it("does not mutate current configuration while saving a replacement", async () => {
@@ -420,7 +274,11 @@ describe("SetupController", () => {
     const memento = new InMemoryMemento(currentConfig);
     const controller = new SetupController(
       new ConfigurationStore(memento, () => undefined),
-      new RecordingPicker(["file:///beta"], [[], []])
+      new RecordingEditor((draft, save) => save({
+        ...draft,
+        defaultRootOverride: "file:///beta",
+        importsByRoot: { "file:///alpha": [], "file:///beta": [] }
+      }))
     );
 
     const loaded = await controller.ensureConfigured(roots);

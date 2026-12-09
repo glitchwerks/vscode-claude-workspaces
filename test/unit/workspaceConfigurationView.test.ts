@@ -43,7 +43,8 @@ describe("Workspace configuration", () => {
     shared.click();
     const frontend = doc.querySelector<HTMLDetailsElement>('[data-session-root="frontend"]')!;
     frontend.querySelector("summary")!.click();
-    assert.match(frontend.textContent!, /3 automatic|2 automatic/);
+    assert.match(frontend.textContent!, /2 automatic/);
+    assert.doesNotMatch(frontend.textContent!, /3 automatic/);
     assert.equal(frontend.querySelector<HTMLInputElement>('[data-import-root="docs"]')!.disabled, true);
     frontend.querySelector<HTMLInputElement>('[data-import-root="backend"]')!.click();
     doc.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
@@ -72,6 +73,19 @@ describe("Workspace configuration", () => {
     assert.equal(enter.defaultPrevented, true);
     doc.querySelector<HTMLButtonElement>('[data-action="cancel"]')!.click();
     assert.deepEqual(messages, [{ type: "workspaceConfigurationCancel", requestId: "request" }]);
+    dom.window.close();
+  });
+
+  it("saves clear-all as no imports while preserving the default folder override", () => {
+    const { dom, doc, messages } = open();
+    doc.querySelector<HTMLButtonElement>('[data-action="clear-all-imports"]')!.click();
+    doc.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    const save = messages[0];
+    assert.equal(save?.type, "workspaceConfigurationSave");
+    assert.equal(save.config.defaultRootOverride, "frontend");
+    assert.equal(save.config.autoDefaultRootImport, false);
+    assert.deepEqual(save.config.sharedImportRootIds, []);
+    assert.deepEqual(Object.values(save.config.importsByRoot).flat(), []);
     dom.window.close();
   });
 });

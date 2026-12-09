@@ -221,12 +221,12 @@ function openConfiguration(document: Document, { requestId, roots, config }: Ope
     }
 
     row.addEventListener("toggle", () => {
-      if (row.open) {
-        renderImports();
-      } else {
+      if (!row.open) {
         imports.replaceChildren();
       }
     });
+    // Opening renders once from the summary click (which runs before the details element
+    // actually opens); the toggle listener only clears the list when the row closes.
     summary.addEventListener("click", () => {
       if (!row.open) {
         renderImports();

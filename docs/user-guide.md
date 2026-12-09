@@ -40,10 +40,17 @@ use. If you cancel initial setup, sessions use the first available workspace
 folder by default and cross-folder imports are disabled.
 
 After setup, Claude Workspaces uses the current folder list as folders are added,
-removed, or reordered. Open **Configure Workspace…** to review or change saved
+removed, or reordered. These folder changes never reopen setup on their own
+(this is intentional). Open **Configure Workspace…** to review or change saved
 rules. **Cancel** discards edits to an existing configuration. An interrupted
 setup from an earlier version may prompt you to confirm its suggested automatic
-default-folder import.
+default-folder import. If you dismiss that confirmation it is asked again after the
+window reloads.
+
+Hiding the Claude Workspaces panel keeps an open configuration editor
+and its unsaved draft; the editor is restored when the panel is shown again. A
+session launch requested while the editor is open waits (queued) until you save or
+cancel the editor, then proceeds.
 
 For Claude Code installations that support UUID-backed sessions, the same
 workspace-local extension state stores resumable-session metadata: the Claude

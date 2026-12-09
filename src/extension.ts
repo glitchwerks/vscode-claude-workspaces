@@ -42,13 +42,8 @@ import { ConfigurationStore } from "./config/configurationStore";
 import { isComposerFileExcluded } from "./composer/composerFileExclusions";
 import {
   SetupController,
-  type WorkspaceSetupPicker,
   type WorkspaceSetupRoot
 } from "./config/setupController";
-import {
-  showSingleSelectionQuickPick,
-  withInitialSelections
-} from "./config/setupQuickPick";
 import { parseLogLevel } from "./logging/logLevel";
 import { OutputLogger } from "./logging/outputLogger";
 import { createAttentionDiagnosticCapture } from "./attention/attentionDiagnostics";
@@ -246,7 +241,7 @@ export async function activateWithDependencies(
         logger.configurationReset(new Error(message));
         console.error(message);
       }),
-      dependencies.panelProvider !== undefined ? createWorkspaceSetupPicker() : {
+      {
         edit: async (roots, config, save) => {
           await panelReady;
           const rootsStillCurrent = (): boolean => {
@@ -978,90 +973,9 @@ function readTerminalFontMetrics(): TerminalFontMetrics {
   });
 }
 
-/** Minimal VS Code QuickPick boundary used by workspace setup. */
-export interface WorkspaceSetupQuickInputApi {
-  showQuickPick(
-    items: readonly SetupQuickPickItem[],
-    options: vscode.QuickPickOptions & { readonly canPickMany: true }
-  ): Thenable<readonly SetupQuickPickItem[] | undefined>;
-  createQuickPick(): vscode.QuickPick<SetupQuickPickItem>;
-}
-
-/** Creates the VS Code QuickPick sequence used to configure workspace access. */
-export function createWorkspaceSetupPicker(
-  quickInput: WorkspaceSetupQuickInputApi = createWorkspaceSetupQuickInputApi()
-): WorkspaceSetupPicker {
-  return {
-    async chooseDefaultRootImport(initialSelection): Promise<boolean | undefined> {
-      const items: SetupQuickPickItem[] = [
-        { label: "Automatically include the default root", autoDefaultRootImport: true,
-          description: "Add the effective default folder to sessions started in other folders" },
-        { label: "Use only selected imports", autoDefaultRootImport: false,
-          description: "Include only the folders explicitly selected below" }
-      ];
-      const selected = await showSingleSelectionQuickPick(
-        quickInput.createQuickPick(), items,
-        items.find(item => item.autoDefaultRootImport === initialSelection),
-        "Include the default workspace root in sessions from other folders?"
-      );
-      return selected?.autoDefaultRootImport;
-    },
-    async chooseDefaultRoot(
-      roots,
-      initialSelection
-    ): Promise<string | null | undefined> {
-      const defaultItem: SetupQuickPickItem = {
-        label: "Use the first workspace folder",
-        description: roots[0]?.label,
-        useFirstWorkspaceRoot: true
-      };
-      const rootItems = roots.map(toQuickPickItem);
-      const items = [defaultItem, ...rootItems];
-      const initialItem = initialSelection === null
-        ? defaultItem
-        : rootItems.find(({ rootId }) => rootId === initialSelection);
-      const selected = await showSingleSelectionQuickPick(
-        quickInput.createQuickPick(),
-        items,
-        initialItem,
-        "Choose the default root for new Claude sessions"
-      );
-      if (selected === undefined) {
-        return undefined;
-      }
-      return selected.useFirstWorkspaceRoot ? null : selected.rootId;
-    },
-
-    async chooseImports(
-      source: WorkspaceSetupRoot,
-      targets: readonly WorkspaceSetupRoot[],
-      initialSelection: readonly string[]
-    ): Promise<readonly string[] | undefined> {
-      const selected = await quickInput.showQuickPick(
-        withInitialSelections(targets.map(toQuickPickItem), initialSelection),
-        {
-          canPickMany: true,
-          placeHolder: `Choose roots that ${source.label} may import`
-        }
-      );
-      return selected?.flatMap(({ rootId }) => (rootId === undefined ? [] : [rootId]));
-    }
-  };
-}
-
-/** Adapts the VS Code window API to the setup picker's narrow input boundary. */
-function createWorkspaceSetupQuickInputApi(): WorkspaceSetupQuickInputApi {
-  return {
-    showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
-    createQuickPick: () => vscode.window.createQuickPick<SetupQuickPickItem>()
-  };
-}
-
-/** Represents one root or safe-default option displayed by a setup QuickPick. */
+/** Represents one root option displayed by the explicit-folder QuickPick. */
 interface SetupQuickPickItem extends vscode.QuickPickItem {
-  readonly autoDefaultRootImport?: boolean;
   readonly rootId?: string;
-  readonly useFirstWorkspaceRoot?: true;
 }
 
 /** Converts a workspace root into a labeled setup QuickPick item. */
