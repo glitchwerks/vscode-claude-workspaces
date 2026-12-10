@@ -57,7 +57,7 @@ frontend, backend, and documentation.
 Open **Configure Workspace…** in the Claude Workspaces panel to edit saved
 imports and choose folders to include automatically in every other folder.
 
-![Configure Workspace dialog with automatic and per-session folder imports](media/screenshots/configure-workspace-dialog.png)
+![Configure Workspace dialog with automatic and per-session folder imports](https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/e0c2e4e11ca5e0758568b15bd058228467621289/media/screenshots/configure-workspace-dialog.png)
 
 ### Switch sessions and resume conversations
 
