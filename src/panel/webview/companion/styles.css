@@ -46,10 +46,8 @@
 .companion-group > :last-child { margin-bottom: 0; }
 .companion-group p { white-space: pre-wrap; }
 .companion-group > span[data-node-id] { white-space: pre-wrap; }
-.companion-tool { padding: 12px 0 12px 14px; border-left: 2px solid var(--vscode-editorWidget-border); }
-.companion-provenance { font-weight: 600; margin: 0 0 4px; }
-.companion-secondary, .companion-target-label, .companion-image-placeholder,
-.companion-notice, .companion-action-feedback { color: var(--vscode-descriptionForeground); }
+.companion-target-label, .companion-image-placeholder,
+.companion-notice { color: var(--vscode-descriptionForeground); }
 .companion-notice { margin: 6px 12px; }
 .companion-notice:empty { display: none; }
 .companion-target-label { display: block; font-family: var(--vscode-font-family); font-size: .9em; margin-top: 6px; }
@@ -64,7 +62,6 @@
   padding: 10px 12px;
 }
 .companion-target { display: inline; margin-inline-start: 5px; font-family: var(--vscode-font-family); white-space: normal; }
-.companion-action-feedback { display: block; font-size: .9em; }
 .companion blockquote { border-left: 2px solid var(--vscode-textBlockQuote-border); padding-inline-start: 12px; margin-inline-start: 0; }
 .companion a { color: var(--vscode-textLink-foreground); }
 .companion-live { min-height: 1.5em; padding: 4px 12px; color: var(--vscode-descriptionForeground); }

@@ -1,4 +1,3 @@
-import { CompanionView } from "./companion/view";
 import { SavedReplyView } from "./companion/savedReplyView";
 import { savedReplySessionIdentity } from "../protocol";
 import type { HostMessage, ResumableSessionView, TerminalFontMetrics, WebviewMessage } from "../protocol";
@@ -59,7 +58,6 @@ export interface SessionRendererDependencies {
   readonly createComposer?: (options:ComposerViewOptions)=>ComposerView;
   readonly document: Document;
   readonly documentId?: string;
-  readonly companionViewId?: string;
   readonly window: RendererWindow;
   readonly postMessage: (message: WebviewMessage) => void;
   readonly now?: () => number;
@@ -216,7 +214,6 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
     </div>
     <div class="session-workspace">
       <div class="session-column">
-      <section class="companion-stage" hidden></section>
        <section class="terminal-stage" aria-label="Active Claude session">
         <div class="terminal-empty" role="status">Start a Claude session to use this workspace.</div>
       </section>
@@ -269,23 +266,6 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
   let initializedPane = false;
   let hydratedComposerSession: SessionId | undefined;
 
-  const companionRoot = requiredElement<HTMLElement>(app, ".companion-stage");
-  let companionSessionId: string | undefined;
-  // Keep the legacy message lifecycle isolated from the Bottom bar output.
-  const companion = new CompanionView(companionRoot, {
-    viewId: dependencies.companionViewId,
-    documentId: dependencies.documentId ?? "",
-    postMessage: dependencies.postMessage,
-    onModeChange: (_, sessionId) => {
-      companionSessionId = sessionId;
-    },
-    openLink: uri => {
-      if (activeSessionId !== undefined && companionSessionId === activeSessionId) {
-        dependencies.postMessage({type:"openExternal",sessionId:activeSessionId,uri});
-      }
-    }
-  });
-
   const savedReply = dependencies.documentId === undefined ? undefined :
     new SavedReplyView(requiredElement<HTMLElement>(replySlot, ".saved-reply-stage"), {
       documentId: dependencies.documentId,
@@ -308,7 +288,6 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
     postMessage: dependencies.postMessage,
     openExternal: (target, uri) => dependencies.postMessage({type:"openExternal",sessionId:target.sessionId,uri}),
     focusTerminal: () => {
-      companion.setMode("raw");
       if (activeSessionId !== undefined) terminals.get(activeSessionId)?.terminal.focus();
     },
     hosted: {
@@ -702,7 +681,6 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
   };
 
   const removeSession = (sessionId: SessionId): void => {
-    companion.forgetSession(sessionId);
     diagnostics.forgetSession(sessionId);
     if (contextSessionId === sessionId) {
       closeSessionContextMenu(false);
@@ -962,12 +940,9 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
       : { type: "ready", documentId: dependencies.documentId }
   );
 
-  companion.start();
-
   return {
     handleMessage(message): void | Promise<void> {
       if(disposed)return;
-      if(message.type === "companion") return companion.receive(message.payload);
       if(message.type==="composerRecoveryInvalidated"){
         if(message.documentId!==dependencies.documentId || (recoveryRevision!==undefined && message.revision<recoveryRevision))return;
         recoveryRevision=message.revision;recoveryRequestId=undefined;recoveryStaging=new Map();requestRecovery();return;
@@ -1067,7 +1042,6 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
             cell !== undefined &&
             terminalStage.contains(cell.element)
           ) {
-            companion.setMode("raw");
             closeSessionContextMenu(false);
             setSessionPopup(undefined, false);
             cell.terminal.focus();
@@ -1096,7 +1070,6 @@ export function createSessionRenderer(dependencies: SessionRendererDependencies)
       }
       disposed = true;
       savedReply?.dispose();
-      companion.dispose();
       composer?.dispose();
       diagnostics.dispose();
       clearTimeout(focusProbeTimer);

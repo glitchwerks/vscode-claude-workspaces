@@ -1,4 +1,3 @@
-import { decodeCompanionHostMessage, decodeCompanionWebviewMessage, type CompanionHostMessage, type CompanionWebviewMessage } from "./companionProtocol";
 import {
   decodeSavedReplyHostMessage, decodeSavedReplyWebviewMessage,
   type SavedReplyHostMessage, type SavedReplyWebviewMessage
@@ -39,7 +38,6 @@ export interface TerminalFontMetrics {
 
 /** Messages the webview may send to the extension host. */
 export type WebviewMessage =
-  | { readonly type: "companion"; readonly payload: CompanionWebviewMessage }
   | ComposerWebviewMessage
   | SavedReplyWebviewMessage
   | { readonly type: "workspaceConfigurationSave"; readonly requestId: string; readonly config: WorkspaceConfig }
@@ -86,7 +84,6 @@ export type WebviewMessage =
 
 /** Messages the extension host may send to the webview. */
 export type HostMessage =
-  | { readonly type: "companion"; readonly payload: CompanionHostMessage }
   | ComposerHostMessage
   | SavedReplyHostMessage
   | WorkspaceConfigurationMessage
@@ -138,12 +135,6 @@ export function savedReplySessionIdentity(session: ManagedSessionSnapshot | unde
 export function decodeWebviewMessage(value: unknown): DecodeResult<WebviewMessage> {
   if (isRecord(value) && (value.type === "savedReplyImport" || value.type === "savedReplyCopy")) {
     return decodeSavedReplyWebviewMessage(value);
-  }
-  if (isRecord(value) && value.type === "companion") {
-    if (!hasExactKeys(value, ["type", "payload"])) return rejected("Invalid companion envelope.");
-    // The directional decoder counts this exact wrapper, including escaped UTF-8 bytes.
-    const result = decodeCompanionWebviewMessage(value.payload);
-    return result.ok ? accepted({ type: "companion", payload: result.value }) : result;
   }
   if (isRecord(value) && typeof value.type === "string" && value.type.startsWith("composer")) {
     return decodeComposerWebviewMessage(value);
@@ -263,12 +254,6 @@ export function decodeWebviewMessage(value: unknown): DecodeResult<WebviewMessag
 export function decodeHostMessage(value: unknown): DecodeResult<HostMessage> {
   if (isRecord(value) && (value.type === "savedReplyImported" || value.type === "savedReplyFeedback" || value.type === "savedReplyCaptured")) {
     return decodeSavedReplyHostMessage(value);
-  }
-  if (isRecord(value) && value.type === "companion") {
-    if (!hasExactKeys(value, ["type", "payload"])) return rejected("Invalid companion envelope.");
-    // The directional decoder counts this exact wrapper, including escaped UTF-8 bytes.
-    const result = decodeCompanionHostMessage(value.payload);
-    return result.ok ? accepted({ type: "companion", payload: result.value }) : result;
   }
   if (isRecord(value) && typeof value.type === "string" && value.type.startsWith("composer")) {
     return decodeComposerHostMessage(value);

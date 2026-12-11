@@ -2,7 +2,6 @@ import { SavedReplyController } from "../companion/savedReply";
 import type { ManagedCaptureIdentity } from "../companion/companionTypes";
 import type { StopReplySource } from "../companion/stopReplyCapture";
 import type { SavedReplyCaptureStatus, SavedReplyDisplay, SavedReplyWebviewMessage } from "./savedReplyProtocol";
-import type { CompanionDocument, CompanionRuntime } from "../companion/companionRuntime";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import * as vscode from "vscode";
@@ -92,7 +91,6 @@ export interface SessionPanelActions {
 
 /** Dependencies for rendering and operating the constrained session panel. */
 export interface SessionPanelProviderDependencies {
-  readonly companion?: Pick<CompanionRuntime, "openDocument">;
   readonly stopReplies?: {
     readonly source: StopReplySource;
     readonly targetFor: (sessionId: string) => Readonly<ManagedCaptureIdentity> | undefined;
@@ -135,7 +133,6 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   private readonly providerSubscriptions: vscode.Disposable[] = [];
   private readonly viewSubscriptions: vscode.Disposable[] = [];
   private view: vscode.WebviewView | undefined;
-  private companionDocument: CompanionDocument | undefined;
   private messageSubscription: vscode.Disposable | undefined;
   private visible: boolean | undefined;
   private sessions = new Map<SessionId, ManagedSessionSnapshot>();
@@ -218,7 +215,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       enableScripts: true,
       localResourceRoots: [this.dependencies.extensionUri]
     };
-    this.installCompanionDocument(webviewView);
+    this.installDocument(webviewView);
     const visibilitySubscription = webviewView.onDidChangeVisibility?.(() => {
       if (this.view === webviewView) {
         this.reportVisibility(webviewView.visible);
@@ -253,34 +250,17 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     );
   }
 
-  /** Replace only the HTML-owned lease/listener; view visibility and disposal remain installed. */
-  private installCompanionDocument(webviewView: vscode.WebviewView): void {
+  /** Replace only the HTML-owned listener; view visibility and disposal remain installed. */
+  private installDocument(webviewView: vscode.WebviewView): void {
     this.resetSavedReplyDocument();
-    this.companionDocument?.dispose();
     const generation = ++this.viewGeneration;
     this.messageSubscription?.dispose();
     this.ready = false;
     this.readyDocumentIds.clear();
-    const document = this.dependencies.companion?.openDocument();
-    this.companionDocument = document;
     this.messageSubscription = webviewView.webview.onDidReceiveMessage((message: unknown) => {
-      this.handleWebviewMessage(message, generation, document);
+      this.handleWebviewMessage(message, generation);
     });
-    webviewView.webview.html = this.renderHtml(webviewView.webview, document?.viewId);
-  }
-
-  /** Runtime renewal replaces the carrier once; old queued callbacks retain their old lease. */
-  renewCompanionDocument(): void {
-    if (this.view === undefined) return;
-    this.dependencies.composer?.viewDisposed();
-    this.resetTerminalDiagnostics();
-    this.installCompanionDocument(this.view);
-  }
-
-  /** Return the real platform carrier promise so pending source remains charged by the runtime. */
-  postCompanion(message: Extract<HostMessage, {type: "companion"}>): Thenable<boolean> | undefined {
-    if (!this.ready || this.companionDocument?.viewId !== message.payload.viewId) return;
-    return this.view?.webview.postMessage(message);
+    webviewView.webview.html = this.renderHtml(webviewView.webview);
   }
 
   /** Opens workspace configuration in this view after its renderer is ready. */
@@ -468,8 +448,6 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   /** Releases listeners owned by the current webview resolution. */
   private disposeViewSubscriptions(): void {
     this.resetSavedReplyDocument();
-    this.companionDocument?.dispose();
-    this.companionDocument = undefined;
     this.messageSubscription?.dispose();
     this.messageSubscription = undefined;
     for (const subscription of this.viewSubscriptions.splice(0)) {
@@ -487,7 +465,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   }
 
   /** Renders the shell that loads only bundled local assets with a unique script nonce. */
-  private renderHtml(webview: vscode.Webview, companionViewId?: string): string {
+  private renderHtml(webview: vscode.Webview): string {
     const nonce = randomBytes(16).toString("base64");
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(
       this.dependencies.extensionUri,
@@ -513,14 +491,14 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
 <title>Claude Workspaces</title>
 </head>
 <body>
-<main id="app"${companionViewId === undefined ? "" : ` data-companion-view-id="${companionViewId}"`} aria-label="Claude sessions"></main>
+<main id="app" aria-label="Claude sessions"></main>
 <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
   }
 
   /** Rejects malformed messages and forwards only allow-listed intents to injected host actions. */
-  private handleWebviewMessage(message: unknown, viewGeneration: number, document?: CompanionDocument): void {
+  private handleWebviewMessage(message: unknown, viewGeneration: number): void {
     if (viewGeneration !== this.viewGeneration) return;
     const decoded = decodeWebviewMessage(message);
     if (!decoded.ok) {
@@ -528,7 +506,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       return;
     }
 
-    const action = this.actionFor(decoded.value, viewGeneration, document);
+    const action = this.actionFor(decoded.value, viewGeneration);
     if (action !== undefined) {
       const enteredAt = decoded.value.type === "input" && this.dependencies.terminalDiagnostics?.active ? this.diagnosticNow() : undefined;
       void Promise.resolve().then(() => {
@@ -562,10 +540,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   /** Maps a validated protocol message to its process-free host action. */
   private actionFor(
     message: WebviewMessage,
-    viewGeneration: number,
-    document?: CompanionDocument
+    viewGeneration: number
   ): (() => void | PromiseLike<void>) | undefined {
-    if (message.type === "companion") return () => document?.receive(message.payload);
     if(message.type.startsWith("composer"))return ()=>this.handleComposerMessage(message as ComposerWebviewMessage);
     switch (message.type) {
       case "savedReplyImport":
@@ -619,10 +595,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
           }
         };
       case "ready":
-        return () => {
-          this.hydrate(message.documentId);
-          if (message.documentId !== undefined) document?.legacyReady(message.documentId);
-        };
+        return () => this.hydrate(message.documentId);
       case "input":
         return () => this.dependencies.actions.input(
           message.sessionId,

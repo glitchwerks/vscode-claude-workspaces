@@ -1,7 +1,5 @@
-import { CompanionRuntime, type CompanionRuntimeOptions } from "./companion/companionRuntime";
 import { StopReplyCapture } from "./companion/stopReplyCapture";
 import { createStopReplyPreparation } from "./companion/stopReplyPreparation";
-import { assessCaptureCapability, qualifiedCaptureBuilds, type CaptureCapabilityMetadata } from "./companion/companionCapabilities";
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import { ComposerRuntime } from "./composer/composerRuntime";
@@ -48,7 +46,7 @@ import { parseLogLevel } from "./logging/logLevel";
 import { OutputLogger } from "./logging/outputLogger";
 import { createAttentionDiagnosticCapture } from "./attention/attentionDiagnostics";
 import { createTerminalDiagnosticCapture, type TerminalDiagnosticCapture } from "./diagnostics/terminalDiagnostics";
-import type { LaunchSpec, RootAvailability } from "./launch/launchPlanner";
+import type { RootAvailability } from "./launch/launchPlanner";
 import { LaunchController } from "./launch/launchController";
 import { ClaudeCapabilityProbe, createNodeClaudeHelpRunner } from "./launch/claudeCapabilities";
 import { type ManagedPtyFactory } from "./launch/managedPty";
@@ -68,7 +66,6 @@ import {
   canonicalTranscriptDirectory, deleteSessionTranscript, resolveClaudeTranscriptDirectory, verifySessionTranscript
 } from "./sessions/sessionTranscript";
 
-let activeCompanionRuntime: CompanionRuntime | undefined;
 let activeStopReplyCapture: StopReplyCapture | undefined;
 let activeComposerRuntime:ComposerRuntime|undefined;
 let activeSessionManager: SessionManager | undefined;
@@ -127,8 +124,6 @@ const SESSION_VIEW_REGISTRATION_OPTIONS = {
 export interface OwnedPanelProvider extends vscode.WebviewViewProvider, vscode.Disposable {}
 
 export interface ExtensionActivationDependencies {
-  /** Trusted synthetic qualification/resource seams; production uses actual host identity and no qualified builds. */
-  readonly companion?: Pick<CompanionRuntimeOptions, "capture" | "qualifiedBuilds" | "now" | "schedule"> & Partial<Pick<CompanionRuntimeOptions, "capability">>;
   readonly composerAdapter?:ManagedClaudeComposerAdapter;
   readonly createClaudeSessionId?: () => string;
   readonly claudeCapabilities?: Pick<ClaudeCapabilityProbe, "get"> & Partial<Pick<ClaudeCapabilityProbe, "observedVersion">>;
@@ -277,55 +272,20 @@ export async function activateWithDependencies(
   const composerStore=new ComposerStore(context.workspaceState);
   let sessionViewVisible = false;
   let flushAttentionSignals: (() => Promise<void>) | undefined;
-  // The factory is constructed first and retains this local slot across shutdown.
-  // eslint-disable-next-line prefer-const
-  let companionRuntime: CompanionRuntime | undefined;
   const baseFactory = dependencies.ptyFactory ?? new NodePtyFactory();
-  const captureMetadata = new WeakMap<LaunchSpec, CaptureCapabilityMetadata>();
-  const captureQualifications = dependencies.companion?.qualifiedBuilds ?? qualifiedCaptureBuilds;
-  const unknownCaptureMetadata = ():CaptureCapabilityMetadata => ({
-    platform: process.platform, arch: process.arch, remoteName: vscode.env.remoteName ?? null,
-    vscodeVersion: vscode.version, cliVersion: null, cliBuild: null,
-    pluginAvailable: hooksSettingsPath !== undefined, schemaVersion: 1
-  });
   const manager:SessionManager = new SessionManager({
     terminalDiagnostics,
     prepareLaunch:async(spec,session)=>{
       const composerSpec = await composerRuntime.prepareLaunch(spec,session);
       const target = composerRuntime.targetFor(session.id);
-      const composed = await prepareStopReply(composerSpec, hooksSettingsPath, target);
-      const unknown = unknownCaptureMetadata();
-      const host = assessCaptureCapability(unknown, []);
-      try {
-        if (dependencies.companion?.capability === undefined && target && captureQualifications.length > 0 &&
-            !host.available && host.reason === "UNQUALIFIED_BUILD") {
-          try {
-            // The activation-wide probe memoizes success; capture needs this final launch's observed release.
-            const probe = dependencies.claudeCapabilities ?? new ClaudeCapabilityProbe(createNodeClaudeHelpRunner(
-              5_000, {modProbeDirectory:attentionChannel?.path, environment:composed.env}
-            ));
-            const metadata = await probe.get(composed.executable);
-            const current = composerRuntime.targetFor(session.id);
-            if (current?.claudeSessionId === target.claudeSessionId && current.generation === target.generation &&
-                metadata.completionReporter === "available" && typeof metadata.version === "string" &&
-                /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(metadata.version)) {
-              // C4 cliBuild is the exact release label, not a hash or immutable executable attestation.
-              captureMetadata.set(composed, {...unknown, cliVersion:metadata.version, cliBuild:metadata.version,
-                pluginAvailable:hooksSettingsPath !== undefined});
-            }
-          } catch { /* Unknown metadata disables capture; ordinary launch remains available. */ }
-        }
-        return await companionRuntime?.prepareLaunch(composed,session) ?? composed;
-      } finally {
-        captureMetadata.delete(composed);
-      }
+      return await prepareStopReply(composerSpec, hooksSettingsPath, target);
     },
     beforeTerminate:()=>composerRuntime?.controller.flush() ?? Promise.resolve(),
     flushSessionSignals: (session, spec) =>
       session.claudeSessionId !== null && hooksSettingsPath !== undefined &&
         spec.args[0] === "--settings" && spec.args[1] === hooksSettingsPath
         ? flushAttentionSignals?.() : undefined,
-    ptyFactory: {spawn: spec => companionRuntime?.observeSpawn(baseFactory,spec) ?? baseFactory.spawn(spec)},
+    ptyFactory: baseFactory,
     createId: () => randomUUID(),
     now,
     logger,
@@ -598,39 +558,7 @@ export async function activateWithDependencies(
       ? claudeCapabilities.observedVersion?.(executable) : undefined
   });
 
-  // This activation-local reference is retained by the factory after global shutdown slots clear.
-  companionRuntime = new CompanionRuntime({
-    capture: dependencies.companion?.capture ?? {storageRoot: composerStoragePath ?? ""},
-    currentTarget: id => composerRuntime.targetFor(id),
-    capability: dependencies.companion?.capability ?? (spec => captureMetadata.get(spec) ?? {...unknownCaptureMetadata(),pluginAvailable:false}),
-    qualifiedBuilds: dependencies.companion?.qualifiedBuilds,
-    now: dependencies.companion?.now, schedule: dependencies.companion?.schedule,
-    emit: message => sidebarProvider?.postCompanion(message),
-    renewDocument: () => sidebarProvider?.renewCompanionDocument(),
-    runningTarget: id => manager.sessions.some(session => session.id === id && session.state === "running")
-      ? composerRuntime.targetFor(id) : undefined,
-    clipboard: value => vscode.env.clipboard.writeText(value),
-    writeInput: (id, data) => manager.write(id, data),
-    revealRaw: target => {
-      void Promise.resolve(commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID)).then(() => {
-        const current = composerRuntime.targetFor(target.sessionId);
-        if (manager.activeSessionId === target.sessionId && current?.generation === target.generation &&
-          current.claudeSessionId === target.claudeSessionId) sidebarProvider?.focusSession(target.sessionId);
-      }).catch(() => logger.panelFailure("action-failed"));
-    },
-    diagnostic: () => logger.panelFailure("action-failed")
-  });
-  const companion = companionRuntime;
-  let companionSelection = manager.activeSessionId;
-  companion.selectSession(companionSelection);
-  const companionChanges = manager.onDidChangeSessions(() => {
-    stopReplyCapture.refresh();
-    companion.refresh();
-    if (companionSelection !== manager.activeSessionId) {
-      companionSelection = manager.activeSessionId;
-      companion.selectSession(companionSelection);
-    }
-  });
+  const sessionChanges = manager.onDidChangeSessions(() => stopReplyCapture.refresh());
 
   const composerCommand=async(action:Parameters<ComposerRuntime["command"]>[0]):Promise<void>=>{
     if(action==="focus" || action==="toggle")await commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID);
@@ -685,9 +613,8 @@ export async function activateWithDependencies(
     configurationListener?.dispose();
     attentionSignalResources?.dispose();
     stopReplyCapture.dispose();
-    companion.beginShutdown();
-    companionChanges.dispose();
-    const cleanup = await Promise.allSettled([manager.terminateAll(), composerRuntime.close(), companion.close()]);
+    sessionChanges.dispose();
+    const cleanup = await Promise.allSettled([manager.terminateAll(), composerRuntime.close()]);
     if (cleanup.some(result => result.status === "rejected")) logger.panelFailure("action-failed");
     composerStore.dispose();
     manager.dispose();
@@ -699,7 +626,6 @@ export async function activateWithDependencies(
     throw error;
   }
 
-  activeCompanionRuntime=companion;
   activeStopReplyCapture=stopReplyCapture;
   activeComposerRuntime=composerRuntime;
   activeSessionManager = manager;
@@ -710,7 +636,7 @@ export async function activateWithDependencies(
     : () => logger.attentionChannelFailure("cleanup");
   const ownedSubscriptionsStart = context.subscriptions.length;
   try {
-    context.subscriptions.push(companionChanges, stopReplyCapture, {dispose:()=>{companion.beginShutdown();void companion.close();}}, ...result.disposables, activityDiagnostics, terminalDiagnostics, logger, manager, store, composerRuntime, composerStore);
+    context.subscriptions.push(sessionChanges, stopReplyCapture, ...result.disposables, activityDiagnostics, terminalDiagnostics, logger, manager, store, composerRuntime, composerStore);
     if (attentionSignalResources !== undefined) {
       context.subscriptions.push(attentionSignalResources);
     }
@@ -719,10 +645,9 @@ export async function activateWithDependencies(
     }
     const lifecycle = dependencies.lifecycle ?? createExtensionLifecycleApi();
     context.subscriptions.push(registerEarlyShutdown(manager, lifecycle,
-      () => Promise.all([composerRuntime.close(), companion.close()]).then(() => undefined),
+      () => composerRuntime.close(),
       () => {
         stopReplyCapture.dispose();
-        companion.beginShutdown();
       }
     ));
     if (dependencies.panelProvider === undefined) {
@@ -744,7 +669,6 @@ export async function activateWithDependencies(
         terminalDiagnostics,
         composerRuntime,
         composerStore,
-        companion,
         stopReplyCapture
       );
       sidebarProvider = panelProvider;
@@ -781,9 +705,6 @@ export async function activateWithDependencies(
 export async function deactivate(): Promise<void> {
   activeStopReplyCapture?.dispose();
   activeStopReplyCapture = undefined;
-  const companion=activeCompanionRuntime;
-  activeCompanionRuntime=undefined;
-  companion?.beginShutdown();
   const composer=activeComposerRuntime;
   activeComposerRuntime=undefined;
   const manager = activeSessionManager;
@@ -796,7 +717,7 @@ export async function deactivate(): Promise<void> {
   reportActiveAttentionCleanupFailure = undefined;
   try {
     const terminating=manager?.terminateAll();
-    try { await Promise.all([composer?.close(),companion?.close()]); } finally { await terminating; }
+    try { await composer?.close(); } finally { await terminating; }
   } finally {
     attentionSignalResources?.dispose();
     await attentionChannel?.close().catch(() => reportCleanupFailure?.());
@@ -914,11 +835,9 @@ function createSessionPanelProvider(
   terminalDiagnostics: TerminalDiagnosticCapture,
   composerRuntime:ComposerRuntime,
   composerStore:ComposerStore,
-  companion:CompanionRuntime,
   stopReplyCapture: StopReplyCapture
 ): SessionPanelProvider {
   return new SessionPanelProvider({
-    companion,
     stopReplies: {source: stopReplyCapture, targetFor: id => composerRuntime.targetFor(id)},
     terminalDiagnostics,
     composer:{store:composerStore,handle:message=>composerRuntime.handle(message),ready:()=>composerRuntime.documentReady(),
@@ -942,7 +861,7 @@ function createSessionPanelProvider(
         }
       },
       resize: (id, columns, rows) => manager.resize(id, columns, rows),
-      selectSession: (id) => {manager.activate(id);companion.selectSession(manager.activeSessionId);},
+      selectSession: (id) => manager.activate(id),
       renameSession: (id, displayName) => controller.renameSession(id, displayName),
       newSession: () => controller.launch({ rootMode: "default" }),
       newInFolder: () => controller.newInFolder(),
