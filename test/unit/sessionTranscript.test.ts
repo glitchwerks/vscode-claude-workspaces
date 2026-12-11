@@ -11,13 +11,16 @@ describe("session transcript deletion", () => {
   const id = "11111111-1111-4111-8111-111111111111";
   let directory: string;
 
-  beforeEach(async () => {
+  beforeEach(async function () {
+    this.timeout(10_000); // Windows runner fs stalls (#277)
+    directory = "";
     // Match the canonical path supplied by the host even when the OS temp root is an alias.
     directory = await mkdtemp(path.join(await realpath(tmpdir()), "claude-forget-"));
   });
 
-  afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
+  afterEach(async function () {
+    this.timeout(10_000);
+    if (directory) await rm(directory, { recursive: true, force: true });
   });
 
   async function fixture(project: string, name = `${id}.jsonl`): Promise<string> {

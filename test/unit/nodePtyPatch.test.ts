@@ -11,7 +11,9 @@ const { patchNodePty } = loadModule(path.resolve("scripts/patch-node-pty.js")) a
 };
 const dependencyDirectory = path.dirname(loadModule.resolve("node-pty/package.json"));
 
-describe("pinned Windows PTY cleanup patch", () => {
+describe("pinned Windows PTY cleanup patch", function () {
+  // Windows runners can stall on filesystem work well past the 2s default (#277).
+  this.timeout(10_000);
   it("is idempotent on the installed dependency", () => {
     const agentPath = path.join(dependencyDirectory, "lib/windowsPtyAgent.js");
     const workerPath = path.join(dependencyDirectory, "lib/worker/conoutSocketWorker.js");

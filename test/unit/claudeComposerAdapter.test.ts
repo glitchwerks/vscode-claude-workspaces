@@ -43,12 +43,14 @@ describe("private Claude composer adapter", () => {
   });
   let storagePath = "";
   const storageRoot=path.resolve(".tmp/145-execution");
-  beforeEach(async () => {
+  beforeEach(async function () {
+    this.timeout(10_000); // Windows runner fs stalls (#277)
     storagePath="";
     await mkdir(storageRoot,{recursive:true});
     storagePath=await mkdtemp(path.join(storageRoot,"adapter-"));
   });
-  afterEach(async () => {
+  afterEach(async function () {
+    this.timeout(10_000);
     if(!storagePath)return;
     assert.ok(path.resolve(storagePath).startsWith(storageRoot+path.sep) && path.basename(storagePath).startsWith("adapter-"));
     await rm(storagePath, {recursive: true, force: true});
