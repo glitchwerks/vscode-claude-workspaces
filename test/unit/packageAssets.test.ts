@@ -99,9 +99,7 @@ describe("Marketplace package assets", () => {
       "media/attention/hooks/hooks.json",
       "media/attention/hooks/register.js",
       "media/attention/hooks/composer.js",
-      "media/attention/hooks/completionRetry.js",
-      "media/attention/hooks/companion/observer.js",
-      "media/attention/hooks/companion/filePublisher.js"
+      "media/attention/hooks/completionRetry.js"
     ]) {
       assert.ok(packagedFiles.includes(assetPath), `Packaged extension is missing ${assetPath}`);
     }

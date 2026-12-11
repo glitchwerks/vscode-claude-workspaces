@@ -1,5 +1,5 @@
 import type { CompanionGroup } from "../companion/companionTypes";
-import { decodeCompanionDisplay } from "./companionProtocol";
+import { decodeCompanionDisplay } from "./replyDisplayDecoder";
 import type { DecodeResult } from "./protocol";
 
 export type SavedReplyDisplay = Pick<CompanionGroup, "groupId" | "sourceText" | "nodes" | "targets">;
