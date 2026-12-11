@@ -42,13 +42,8 @@ import { ConfigurationStore } from "./config/configurationStore";
 import { isComposerFileExcluded } from "./composer/composerFileExclusions";
 import {
   SetupController,
-  type WorkspaceSetupPicker,
   type WorkspaceSetupRoot
 } from "./config/setupController";
-import {
-  showSingleSelectionQuickPick,
-  withInitialSelections
-} from "./config/setupQuickPick";
 import { parseLogLevel } from "./logging/logLevel";
 import { OutputLogger } from "./logging/outputLogger";
 import { createAttentionDiagnosticCapture } from "./attention/attentionDiagnostics";
@@ -68,7 +63,10 @@ import { WorkspaceModel } from "./workspace/workspaceModel";
 import { SessionManager } from "./sessions/sessionManager";
 import type { ManagedSessionSnapshot } from "./sessions/sessionTypes";
 import { ResumableSessionStore } from "./sessions/resumableSessionStore";
-import { checkConversationEligibility } from "./sessions/conversationEligibility";
+import { checkConversationEligibility, claudeConfigDirectory } from "./sessions/conversationEligibility";
+import {
+  canonicalTranscriptDirectory, deleteSessionTranscript, resolveClaudeTranscriptDirectory, verifySessionTranscript
+} from "./sessions/sessionTranscript";
 
 let activeCompanionRuntime: CompanionRuntime | undefined;
 let activeStopReplyCapture: StopReplyCapture | undefined;
@@ -146,6 +144,7 @@ export interface ExtensionActivationDependencies {
   readonly ptyFactory?: ManagedPtyFactory;
   readonly availability?: RootAvailability;
   readonly selectRoot?: (roots: readonly WorkspaceSetupRoot[]) => Promise<string | undefined>;
+  readonly pickTranscriptDirectory?: () => Promise<string | undefined>;
   readonly notifications?: ExtensionNotificationsApi;
   readonly lifecycle?: ExtensionLifecycleApi;
   readonly executable?: () => string | undefined;
@@ -173,6 +172,7 @@ export interface ExtensionRuntimeApi extends ClaudeWorkspacesApi {
 /** Presentation boundary for launch feedback. */
 export interface ExtensionNotificationsApi {
   showWarningMessage(message: string, ...items: string[]): PromiseLike<string | undefined>;
+  showModalWarningMessage?(message: string, detail: string, action: string): PromiseLike<string | undefined>;
   showErrorMessage(message: string, ...items: string[]): PromiseLike<string | undefined>;
 }
 
@@ -211,6 +211,8 @@ export async function activateWithDependencies(
   updateLoggerLevel();
   const activityDiagnostics = createAttentionDiagnosticCapture((message) => logger.attentionDiagnostic(message));
   let sidebarProvider: SessionPanelProvider | undefined;
+  let panelRegistered!: () => void;
+  const panelReady = new Promise<void>((resolve) => { panelRegistered = resolve; });
   const terminalDiagnostics = createTerminalDiagnosticCapture((message) => {
     logger.terminalDiagnostic(message);
     sidebarProvider?.refreshTerminalDiagnostics();
@@ -239,7 +241,33 @@ export async function activateWithDependencies(
         logger.configurationReset(new Error(message));
         console.error(message);
       }),
-      createWorkspaceSetupPicker()
+      {
+        edit: async (roots, config, save) => {
+          await panelReady;
+          const rootsStillCurrent = (): boolean => {
+            const model = currentWorkspace();
+            return model.isEligible && model.roots.length === roots.length &&
+              roots.every(({ id }, index) => id === model.roots[index]?.id);
+          };
+          const panel = sidebarProvider;
+          if (panel === undefined || !rootsStillCurrent()) {
+            return undefined;
+          }
+          const result = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+            if (!rootsStillCurrent()) {
+              throw new Error("Workspace folders changed while editing configuration.");
+            }
+            return save(draft);
+          });
+          try {
+            await commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID);
+          } catch (error) {
+            panel.cancelWorkspaceConfiguration();
+            throw error;
+          }
+          return result;
+        }
+      }
     );
   const notifications = dependencies.notifications ?? createNotificationsApi();
   const store = new ResumableSessionStore(context.workspaceState, (message) =>
@@ -248,6 +276,7 @@ export async function activateWithDependencies(
   const now = dependencies.now ?? (() => Date.now());
   const composerStore=new ComposerStore(context.workspaceState);
   let sessionViewVisible = false;
+  let flushAttentionSignals: (() => Promise<void>) | undefined;
   // The factory is constructed first and retains this local slot across shutdown.
   // eslint-disable-next-line prefer-const
   let companionRuntime: CompanionRuntime | undefined;
@@ -292,6 +321,10 @@ export async function activateWithDependencies(
       }
     },
     beforeTerminate:()=>composerRuntime?.controller.flush() ?? Promise.resolve(),
+    flushSessionSignals: (session, spec) =>
+      session.claudeSessionId !== null && hooksSettingsPath !== undefined &&
+        spec.args[0] === "--settings" && spec.args[1] === hooksSettingsPath
+        ? flushAttentionSignals?.() : undefined,
     ptyFactory: {spawn: spec => companionRuntime?.observeSpawn(baseFactory,spec) ?? baseFactory.spawn(spec)},
     createId: () => randomUUID(),
     now,
@@ -435,7 +468,8 @@ export async function activateWithDependencies(
         );
       },
       (record) => activityDiagnostics.record(record),
-      () => activityDiagnostics.active
+      () => activityDiagnostics.active,
+      (id, previousId, nextId) => controller.recordSessionClear(id, previousId, nextId)
     );
     attentionSignalProcessor = processor;
     try {
@@ -444,6 +478,7 @@ export async function activateWithDependencies(
         processor,
         () => logger.attentionChannelFailure("watch")
       );
+      flushAttentionSignals = () => watcher.flush();
       attentionSignalResources = {
         dispose: () => {
           watcher.dispose();
@@ -465,6 +500,36 @@ export async function activateWithDependencies(
   const controller = new LaunchController({
     store,
     forgetComposerState:uuid=>composerRuntime.controller.forget(uuid),
+    confirmForgetSession: async (session, recoveredDirectory) => {
+      const message = `Forget “${session.displayName}” and permanently delete its local Claude transcript?`;
+      const sessionDetail = `Session ${session.claudeSessionId}. Close this session in any other window or terminal first.`;
+      const detail = recoveredDirectory === undefined
+        ? sessionDetail : `${sessionDetail}\n\nClaude configuration folder: ${recoveredDirectory}`;
+      const action = "Forget and Delete";
+      const choice = await (notifications.showModalWarningMessage?.(message, detail, action) ??
+        notifications.showWarningMessage(`${message} ${detail}`, action));
+      return choice === action;
+    },
+    pickTranscriptDirectory: dependencies.pickTranscriptDirectory ?? (async () => {
+      const [directory] = await vscode.window.showOpenDialog({
+        title: "Locate the Claude transcript",
+        openLabel: "Select Claude Config Folder",
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false
+      }) ?? [];
+      if (directory !== undefined && directory.scheme !== "file") {
+        throw new Error("The Claude configuration folder must be local.");
+      }
+      return directory?.fsPath;
+    }),
+    verifyTranscriptDirectory: async (uuid, directory) => {
+      const canonicalDirectory = await canonicalTranscriptDirectory(directory);
+      await verifySessionTranscript(uuid, canonicalDirectory);
+      return canonicalDirectory;
+    },
+    deleteTranscript: deleteSessionTranscript,
+    resolveTranscriptDirectory: resolveClaudeTranscriptDirectory,
     now,
     createClaudeSessionId: dependencies.createClaudeSessionId ?? (() => randomUUID()),
     claudeCapabilities,
@@ -499,6 +564,14 @@ export async function activateWithDependencies(
   const composerRuntime:ComposerRuntime=new ComposerRuntime({store:composerStore,adapter:composerAdapter,sessions:manager,
     documentId:()=>sidebarProvider?.composerDocumentId,emit:message=>sidebarProvider?.postComposer(message),
     getCapabilities:executable=>claudeCapabilities.get(executable),expectsReporter:id=>controller.expectsCompletionReporter(id),
+    onDraftImport: (save, reason, sessionId) => {
+      logger.composerDraftImport(save, reason, sessionId);
+      if (save !== "saved") return;
+      const launch = manager.getLaunchSpec(sessionId);
+      if (launch !== undefined) {
+        void logger.composerDraftShortcuts(sessionId, launch, context.extension?.packageJSON).catch(() => undefined);
+      }
+    },
     setFocusContext:async(focused,pickerFocused,viewFocused)=>{
       if(!viewFocused)await commands.executeCommand("setContext","claudeWorkspaces.viewFocused",false);
       await commands.executeCommand("setContext","claudeWorkspaces.composerFocused",focused);
@@ -570,7 +643,10 @@ export async function activateWithDependencies(
         commands.executeCommand("setContext", key, value),
       registerCommand: (commandId, handler) => commands.registerCommand(commandId, handler),
       onDidChangeWorkspaceFolders: (listener) =>
-        workspaceApi.onDidChangeWorkspaceFolders(listener)
+        workspaceApi.onDidChangeWorkspaceFolders(() => {
+          sidebarProvider?.cancelWorkspaceConfiguration();
+          return listener();
+        })
     }, {
       setup,
       currentWorkspace,
@@ -690,6 +766,7 @@ export async function activateWithDependencies(
         dependencies.panelProvider
       );
     }
+    panelRegistered();
     return { ...result.api, launchController: controller, resumableSessions: store };
   } catch (error) {
     await deactivate().catch(() => logger.panelFailure("action-failed"));
@@ -850,6 +927,8 @@ function createSessionPanelProvider(
     sessions: manager,
     resumableSessions: store,
     checkConversationEligibility,
+    checkAlternateTranscript: async (id, directory) => directory === claudeConfigDirectory()
+      ? "absent" : await checkConversationEligibility(id, directory),
     terminalFont,
     onDidChangeVisibility,
     reportTerminalFocus: (result) => logger.attentionTerminalFocus(
@@ -869,6 +948,7 @@ function createSessionPanelProvider(
       newInFolder: () => controller.newInFolder(),
       resumeSession: (id) => controller.resumeSession(id),
       forgetSession: (id) => composerRuntime.forget(id),
+      forgetDraft: (id) => composerRuntime.forgetDraft(id),
       closeSession: (id) => manager.close(id),
       restartFresh: (id) => controller.restartFresh(id),
       previousSession: () => manager.activatePrevious(),
@@ -893,90 +973,9 @@ function readTerminalFontMetrics(): TerminalFontMetrics {
   });
 }
 
-/** Minimal VS Code QuickPick boundary used by workspace setup. */
-export interface WorkspaceSetupQuickInputApi {
-  showQuickPick(
-    items: readonly SetupQuickPickItem[],
-    options: vscode.QuickPickOptions & { readonly canPickMany: true }
-  ): Thenable<readonly SetupQuickPickItem[] | undefined>;
-  createQuickPick(): vscode.QuickPick<SetupQuickPickItem>;
-}
-
-/** Creates the VS Code QuickPick sequence used to configure workspace access. */
-export function createWorkspaceSetupPicker(
-  quickInput: WorkspaceSetupQuickInputApi = createWorkspaceSetupQuickInputApi()
-): WorkspaceSetupPicker {
-  return {
-    async chooseDefaultRootImport(initialSelection): Promise<boolean | undefined> {
-      const items: SetupQuickPickItem[] = [
-        { label: "Automatically include the default root", autoDefaultRootImport: true,
-          description: "Add the effective default folder to sessions started in other folders" },
-        { label: "Use only selected imports", autoDefaultRootImport: false,
-          description: "Include only the folders explicitly selected below" }
-      ];
-      const selected = await showSingleSelectionQuickPick(
-        quickInput.createQuickPick(), items,
-        items.find(item => item.autoDefaultRootImport === initialSelection),
-        "Include the default workspace root in sessions from other folders?"
-      );
-      return selected?.autoDefaultRootImport;
-    },
-    async chooseDefaultRoot(
-      roots,
-      initialSelection
-    ): Promise<string | null | undefined> {
-      const defaultItem: SetupQuickPickItem = {
-        label: "Use the first workspace folder",
-        description: roots[0]?.label,
-        useFirstWorkspaceRoot: true
-      };
-      const rootItems = roots.map(toQuickPickItem);
-      const items = [defaultItem, ...rootItems];
-      const initialItem = initialSelection === null
-        ? defaultItem
-        : rootItems.find(({ rootId }) => rootId === initialSelection);
-      const selected = await showSingleSelectionQuickPick(
-        quickInput.createQuickPick(),
-        items,
-        initialItem,
-        "Choose the default root for new Claude sessions"
-      );
-      if (selected === undefined) {
-        return undefined;
-      }
-      return selected.useFirstWorkspaceRoot ? null : selected.rootId;
-    },
-
-    async chooseImports(
-      source: WorkspaceSetupRoot,
-      targets: readonly WorkspaceSetupRoot[],
-      initialSelection: readonly string[]
-    ): Promise<readonly string[] | undefined> {
-      const selected = await quickInput.showQuickPick(
-        withInitialSelections(targets.map(toQuickPickItem), initialSelection),
-        {
-          canPickMany: true,
-          placeHolder: `Choose roots that ${source.label} may import`
-        }
-      );
-      return selected?.flatMap(({ rootId }) => (rootId === undefined ? [] : [rootId]));
-    }
-  };
-}
-
-/** Adapts the VS Code window API to the setup picker's narrow input boundary. */
-function createWorkspaceSetupQuickInputApi(): WorkspaceSetupQuickInputApi {
-  return {
-    showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
-    createQuickPick: () => vscode.window.createQuickPick<SetupQuickPickItem>()
-  };
-}
-
-/** Represents one root or safe-default option displayed by a setup QuickPick. */
+/** Represents one root option displayed by the explicit-folder QuickPick. */
 interface SetupQuickPickItem extends vscode.QuickPickItem {
-  readonly autoDefaultRootImport?: boolean;
   readonly rootId?: string;
-  readonly useFirstWorkspaceRoot?: true;
 }
 
 /** Converts a workspace root into a labeled setup QuickPick item. */
@@ -993,6 +992,9 @@ function toQuickPickItem(root: WorkspaceSetupRoot): SetupQuickPickItem {
 function createNotificationsApi(): ExtensionNotificationsApi {
   return {
     showWarningMessage: (message, ...items) => vscode.window.showWarningMessage(message, ...items),
+    showModalWarningMessage: (message, detail, action) => vscode.window.showWarningMessage(
+      message, { modal: true, detail }, action
+    ),
     showErrorMessage: (message, ...items) => vscode.window.showErrorMessage(message, ...items)
   };
 }

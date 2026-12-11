@@ -6,7 +6,13 @@ import { spawn } from "node:child_process";
 
 const HOOK_SCRIPT_PATH = path.resolve("media", "attention", "report-activity.ps1");
 const PROCESS_TIMEOUT_MS = 10_000;
+// The first cold powershell.exe spawn on Windows runners can take many seconds (#277).
+const COLD_PROCESS_TIMEOUT_MS = 30_000;
+const WARMUP_TIMEOUT_MS = 60_000;
 const describeOnWindows = process.platform === "win32" ? describe : describe.skip;
+
+/** Phase timestamps (ms since epoch) of the most recent runHook call, for failure diagnostics. */
+const hookPhases: { spawnStart?: number; exit?: number } = {};
 
 interface ScriptResult {
   readonly exitCode: number | null;
@@ -33,6 +39,8 @@ async function runHook(
     }
   }
   return new Promise<ScriptResult>((resolve, reject) => {
+    hookPhases.spawnStart = Date.now();
+    hookPhases.exit = undefined;
     const child = spawn("powershell.exe", [
       "-NoProfile",
       "-NonInteractive",
@@ -54,6 +62,7 @@ async function runHook(
     child.stderr.on("data", (chunk: string) => (stderr += chunk));
     child.once("error", reject);
     child.once("close", (exitCode) => {
+      hookPhases.exit = Date.now();
       // This provider startup diagnostic precedes the hook in sandboxed Windows hosts.
       const hookStderr = stderr.replace(/^Attempting to perform the InitializeDefaultDrives operation on the 'FileSystem' provider failed\.\r?\n/u, "");
       resolve({ exitCode, stdout, stderr: hookStderr });
@@ -150,8 +159,23 @@ function New-Object {
 `;
 
 describeOnWindows("attention hook PowerShell script", () => {
+  before(async function () {
+    this.timeout(WARMUP_TIMEOUT_MS);
+    // Pay the cold powershell.exe + System.Net.Http load once; failures are ignored so the real tests still assert.
+    await new Promise<void>((resolve) => {
+      const child = spawn("powershell.exe", [
+        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-Command", "Add-Type -AssemblyName System.Net.Http"
+      ], { windowsHide: true, stdio: "ignore" });
+      child.once("error", () => resolve());
+      child.once("close", () => resolve());
+    });
+  });
+
   it("relays only the completed Stop reply to a bounded direct loopback client", async function () {
-    this.timeout(PROCESS_TIMEOUT_MS);
+    this.timeout(COLD_PROCESS_TIMEOUT_MS);
+    const testStart = Date.now();
+    let failed = false;
     const channel = await mkdtemp(path.join(tmpdir(), "attention relay "));
     const environment = relayEnvironment(channel);
     const last_assistant_message = "Use `C:/café/☕.md`.\r\n```sh\r\nprintf 'λ'\r\n```\r\n😀 � \\ud800";
@@ -176,8 +200,21 @@ describeOnWindows("attention hook PowerShell script", () => {
       const activity = await readFile(path.join(channel, signal), "utf8");
       assert.doesNotMatch(activity, /PRIVATE_|last_assistant_message|café/u);
       assert.equal(JSON.parse(activity).hookEventName, "Stop");
+    } catch (error) {
+      failed = true;
+      const { spawnStart, exit } = hookPhases;
+      const phases = `phases (ms): setup-to-spawn=${spawnStart === undefined ? "n/a" : spawnStart - testStart}, ` +
+        `spawn-to-exit=${spawnStart === undefined || exit === undefined ? "n/a (no exit)" : exit - spawnStart}, ` +
+        `elapsed-so-far=${Date.now() - testStart}`;
+      if (error instanceof Error) {
+        error.message += `\n${phases}`;
+        throw error;
+      }
+      throw new Error(`${String(error)}\n${phases}`, { cause: error });
     } finally {
+      const cleanupStart = Date.now();
       await rm(channel, { recursive: true, force: true });
+      if (failed) console.log(`relay failure: cleanup (rm) took ${Date.now() - cleanupStart}ms`);
     }
   });
 
@@ -226,6 +263,34 @@ describeOnWindows("attention hook PowerShell script", () => {
         const result = await runHook(payload, { ...environment, ...overrides }, mockStopClient);
         assert.deepEqual(result, { exitCode: 0, stdout: "", stderr: "" });
         assert.equal((await readdir(channel)).includes("relay.json"), false);
+      }
+    } finally {
+      await rm(channel, { recursive: true, force: true });
+    }
+  });
+
+  it("marks only the native lifecycle events that represent a clear", async function () {
+    this.timeout(PROCESS_TIMEOUT_MS);
+    const channel = await mkdtemp(path.join(tmpdir(), "attention clear "));
+    try {
+      const environment = {
+        CLAUDE_WORKSPACES_ATTENTION_CHANNEL: channel, CLAUDE_WORKSPACES_SESSION_ID: "managed-session-1"
+      };
+      for (const payload of [
+        { hook_event_name: "SessionEnd", reason: "clear", expected: true },
+        { hook_event_name: "SessionStart", source: "clear", expected: true },
+        { hook_event_name: "SessionEnd", reason: "other", expected: undefined },
+        { hook_event_name: "SessionStart", source: "resume", expected: undefined },
+        { hook_event_name: "UserPromptSubmit", source: "clear", expected: undefined }
+      ]) {
+        const { expected, ...input } = payload;
+        const result = await runHook({ session_id: "claude-session-1", ...input }, environment);
+        assert.equal(result.exitCode, 0, result.stderr);
+        const [file] = await readdir(channel);
+        assert.ok(file);
+        const signalPath = path.join(channel, file);
+        assert.equal(JSON.parse(await readFile(signalPath, "utf8")).clearLifecycle, expected);
+        await rm(signalPath);
       }
     } finally {
       await rm(channel, { recursive: true, force: true });

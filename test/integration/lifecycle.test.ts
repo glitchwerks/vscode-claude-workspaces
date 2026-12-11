@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { renameSync } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ResumableSessionStore } from "../../src/sessions/resumableSessionStore";
 
 import * as vscode from "vscode";
 import type { Uri, WorkspaceFolder } from "vscode";
@@ -350,7 +352,7 @@ describe("managed lifecycle", () => {
     }
   });
 
-  it("reads waiting-session notification settings dynamically for newly opened stages", async () => {
+  it("routes attention hooks and restores the latest conversation after repeated clears", async () => {
     // Inline JSON or an unquoted path contract breaks Windows command-wrapper launches.
     const storagePath = await mkdtemp(path.join(tmpdir(), "claude workspaces hook settings "));
     const extensionPath = path.join(storagePath, "extension with spaces");
@@ -361,6 +363,10 @@ describe("managed lifecycle", () => {
     const roots = [folder("alpha", "file:///projects/alpha", 0)];
     const channelPath = path.join(storagePath, "host-channel");
     await mkdir(channelPath);
+    const originalId = "11111111-1111-4111-8111-111111111111";
+    const firstClearId = "22222222-2222-4222-8222-222222222222";
+    const latestId = "33333333-3333-4333-8333-333333333333";
+    const closeClearId = "44444444-4444-4444-8444-444444444444";
     const context = {
       extensionUri: vscode.Uri.file(extensionPath),
       globalStorageUri: vscode.Uri.file(storagePath),
@@ -369,7 +375,7 @@ describe("managed lifecycle", () => {
     } as unknown as vscode.ExtensionContext;
 
     try {
-      await activateWithDependencies(context, {
+      const api = await activateWithDependencies(context, {
         commands,
         workspace: {
           workspaceFile: uri("file:///projects/group.code-workspace"),
@@ -401,8 +407,9 @@ describe("managed lifecycle", () => {
           isAvailable: async () => true
         },
         claudeCapabilities: {
-          get: async () => ({ sessionPersistence: false, settingsFile: true })
+          get: async () => ({ sessionPersistence: true, settingsFile: true })
         },
+        createClaudeSessionId: () => originalId,
         attentionHost: { platform: "win32", remoteName: undefined, processId: 404 },
         isWindowFocused: () => false,
         attentionNotifications: {
@@ -438,9 +445,11 @@ describe("managed lifecycle", () => {
       assert.deepEqual(Object.keys(settings.hooks ?? {}).sort(), [
         "Notification",
         "SessionEnd",
+        "SessionStart",
         "Stop",
         "UserPromptSubmit"
       ]);
+      assert.equal(settings.hooks?.SessionStart?.[0]?.matcher, "clear");
       const commandsInSettings = Object.values(settings.hooks ?? {})
         .flatMap((groups) => groups)
         .flatMap((group) => group.hooks ?? []);
@@ -460,7 +469,7 @@ describe("managed lifecycle", () => {
       await writeFile(signalPath, JSON.stringify({
         schemaVersion: 1,
         managedSessionId: ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID,
-        claudeSessionId: "claude-owned-session",
+        claudeSessionId: originalId,
         hookEventName: "Notification",
         notificationType: "permission_prompt",
         createdAt: "2026-09-19T12:00:00.000Z"
@@ -471,7 +480,7 @@ describe("managed lifecycle", () => {
       await writeFile(signalPath, JSON.stringify({
         schemaVersion: 1,
         managedSessionId: ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID,
-        claudeSessionId: "claude-owned-session",
+        claudeSessionId: originalId,
         hookEventName: "UserPromptSubmit",
         notificationType: null,
         createdAt: "2026-09-19T12:01:00.000Z"
@@ -481,7 +490,7 @@ describe("managed lifecycle", () => {
       await writeFile(signalPath, JSON.stringify({
         schemaVersion: 1,
         managedSessionId: ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID,
-        claudeSessionId: "claude-owned-session",
+        claudeSessionId: originalId,
         hookEventName: "Notification",
         notificationType: "permission_prompt",
         createdAt: "2026-09-19T12:02:00.000Z"
@@ -492,6 +501,58 @@ describe("managed lifecycle", () => {
         workspaceLabel: "alpha",
         sessionName: "alpha 1"
       }]);
+
+      const original = api.resumableSessions.sessions[0]!;
+      assert.equal(original.claudeSessionId, originalId);
+      let managedSessionId = ptys.spawnedSpecs[0]?.env.CLAUDE_WORKSPACES_SESSION_ID;
+      let eventNumber = 0;
+      async function publishClearEvent(
+        hookEventName: "SessionStart" | "SessionEnd",
+        claudeSessionId: string,
+        afterPublish?: () => void
+      ): Promise<void> {
+        const createdAt = new Date(Date.UTC(2026, 8, 19, 13, 0, ++eventNumber)).toISOString();
+        const pendingPath = path.join(channelPath, "activation.tmp");
+        await writeFile(pendingPath, JSON.stringify({
+          schemaVersion: 1, managedSessionId, claudeSessionId, hookEventName, createdAt,
+          notificationType: null, clearLifecycle: true
+        }));
+        renameSync(pendingPath, signalPath);
+        afterPublish?.();
+        await waitForFileRemoval(signalPath);
+      }
+      await publishClearEvent("SessionStart", latestId);
+      assert.deepEqual(api.resumableSessions.sessions, [original], "unpaired starts cannot change ownership");
+      await publishClearEvent("SessionEnd", firstClearId);
+      await publishClearEvent("SessionStart", latestId);
+      assert.deepEqual(api.resumableSessions.sessions, [original], "a foreign end cannot authorize a clear");
+      await publishClearEvent("SessionEnd", originalId);
+      await publishClearEvent("SessionStart", firstClearId);
+      assert.deepEqual(api.resumableSessions.sessions, [{ ...original, claudeSessionId: firstClearId }]);
+      await publishClearEvent("SessionEnd", firstClearId);
+      // A terminal /exit can acknowledge the PTY exit before the watcher reads this file.
+      await publishClearEvent("SessionStart", latestId, () => ptys.ptys[0]!.emitExit({ exitCode: 0 }));
+
+      const persisted = new ResumableSessionStore(context.workspaceState, () => undefined);
+      try {
+        assert.deepEqual(persisted.sessions, [{ ...original, claudeSessionId: latestId }]);
+      } finally {
+        persisted.dispose();
+      }
+      await api.launchController.resumeSession(latestId);
+      const resumed = ptys.spawnedSpecs[1];
+      assert.ok(resumed);
+      const resumeIndex = resumed.args.indexOf("--resume");
+      assert.ok(resumeIndex >= 0);
+      assert.equal(resumed.args[resumeIndex + 1], latestId);
+      assert.equal(resumed.cwd, original.rootPath);
+
+      managedSessionId = resumed.env.CLAUDE_WORKSPACES_SESSION_ID;
+      await publishClearEvent("SessionEnd", latestId);
+      await commands.run(commandIds.closeSession);
+      // The termination request finished, but the PTY has not reported its exit.
+      await publishClearEvent("SessionStart", closeClearId, () => ptys.ptys[1]!.emitExit({ exitCode: 0 }));
+      assert.deepEqual(api.resumableSessions.sessions.map((session) => session.claudeSessionId), [closeClearId]);
     } finally {
       await deactivate();
       context.subscriptions.forEach((subscription) => subscription.dispose());
@@ -866,26 +927,121 @@ describe("managed lifecycle", () => {
     }
   });
 
-  it("persists an explicit saved-session Forget across reactivation", async () => {
+  it("deletes the confirmed transcript in its launch-time config directory across reactivation", async () => {
     const h = resumeLifecycleHarness();
+    const directory = await mkdtemp(path.join(tmpdir(), "claude-forget-lifecycle-"));
+    const priorDirectory = process.env.CLAUDE_CONFIG_DIR;
+    const originalConfig = path.join(directory, "original");
+    const replacementConfig = path.join(directory, "replacement");
+    const transcriptPath = (config: string) => path.join(config, "projects", "alpha", `${h.claudeSessionId}.jsonl`);
+    const originalTranscript = transcriptPath(originalConfig);
+    const replacementTranscript = transcriptPath(replacementConfig);
+    const confirmation: string[] = [];
+    const dependencies = { ...h.dependencies, notifications: {
+      ...h.dependencies.notifications,
+      showModalWarningMessage: async (message: string, detail: string, action: string) => {
+        confirmation.push(message, detail, action);
+        return action;
+      }
+    } };
     try {
-      const first = await activateWithDependencies(h.createContext(), h.dependencies);
+      for (const file of [originalTranscript, replacementTranscript]) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, "disposable transcript fixture");
+      }
+      process.env.CLAUDE_CONFIG_DIR = originalConfig;
+      const first = await activateWithDependencies(h.createContext(), dependencies);
       await h.commands.run(commandIds.newSession);
       assert.equal(first.resumableSessions.sessions[0]?.claudeSessionId, h.claudeSessionId);
       await deactivate();
       h.contexts[0]!.subscriptions.forEach((subscription) => subscription.dispose());
 
-      const second = await activateWithDependencies(h.createContext(), h.dependencies);
+      process.env.CLAUDE_CONFIG_DIR = replacementConfig;
+      const second = await activateWithDependencies(h.createContext(), dependencies);
       await second.launchController.forgetSession(h.claudeSessionId);
+      assert.match(confirmation[0] ?? "", /permanently delete its local Claude transcript/);
+      assert.ok(confirmation[1]?.includes(h.claudeSessionId));
+      await assert.rejects(access(originalTranscript), { code: "ENOENT" });
+      assert.equal(await readFile(replacementTranscript, "utf8"), "disposable transcript fixture");
       assert.deepEqual(second.resumableSessions.sessions, []);
       await deactivate();
       h.contexts[1]!.subscriptions.forEach((subscription) => subscription.dispose());
 
-      const third = await activateWithDependencies(h.createContext(), h.dependencies);
+      const third = await activateWithDependencies(h.createContext(), dependencies);
       assert.deepEqual(third.resumableSessions.sessions, []);
     } finally {
       await deactivate();
       h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
+      if (priorDirectory === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR;
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = priorDirectory;
+      }
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers an unresolved transcript through the confirmed canonical Claude folder", async () => {
+    const h = resumeLifecycleHarness();
+    const directory = await mkdtemp(path.join(tmpdir(), "claude-forget-recovery-"));
+    const priorDirectory = process.env.CLAUDE_CONFIG_DIR;
+    const selectedConfig = path.join(directory, "selected");
+    const currentConfig = path.join(directory, "current");
+    const selectedAlias = path.join(directory, "selected-alias");
+    const selectedProject = path.join(selectedConfig, "projects", "fixture");
+    const currentProject = path.join(currentConfig, "projects", "fixture");
+    const selectedTranscript = path.join(selectedProject, `${h.claudeSessionId}.jsonl`);
+    const currentTranscript = path.join(currentProject, `${h.claudeSessionId}.jsonl`);
+    const unrelatedTranscript = path.join(selectedProject, "22222222-2222-4222-8222-222222222222.jsonl");
+    const confirmationDetails: string[] = [];
+    try {
+      await mkdir(selectedProject, { recursive: true });
+      await mkdir(currentProject, { recursive: true });
+      await writeFile(selectedTranscript, "selected transcript");
+      await writeFile(currentTranscript, "transcript in the current profile");
+      await writeFile(unrelatedTranscript, "unrelated transcript");
+      await symlink(selectedConfig, selectedAlias, process.platform === "win32" ? "junction" : "dir");
+      process.env.CLAUDE_CONFIG_DIR = currentConfig;
+      const runtime = await activateWithDependencies(h.createContext(), {
+        ...h.dependencies,
+        pickTranscriptDirectory: async () => selectedAlias,
+        notifications: {
+          ...h.dependencies.notifications,
+          showModalWarningMessage: async (_message, detail, action) => {
+            confirmationDetails.push(detail);
+            await access(selectedTranscript);
+            return action;
+          }
+        }
+      });
+      await runtime.resumableSessions.upsert({
+        claudeSessionId: h.claudeSessionId,
+        displayName: "Saved work",
+        rootId: "file:///saved-root",
+        rootLabel: "Saved root",
+        rootPath: directory,
+        createdAt: "2026-09-06T10:00:00.000Z",
+        lastLaunchedAt: "2026-09-06T10:00:00.000Z",
+        transcriptConfigDirectory: null
+      });
+
+      await runtime.launchController.forgetSession(h.claudeSessionId);
+
+      assert.equal(confirmationDetails.length, 1);
+      assert.ok(confirmationDetails[0]?.endsWith(await realpath(selectedConfig)));
+      await assert.rejects(access(selectedTranscript), { code: "ENOENT" });
+      assert.equal(await readFile(currentTranscript, "utf8"), "transcript in the current profile");
+      assert.equal(await readFile(unrelatedTranscript, "utf8"), "unrelated transcript");
+      assert.deepEqual(runtime.resumableSessions.sessions, []);
+    } finally {
+      await deactivate();
+      h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
+      if (priorDirectory === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR;
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = priorDirectory;
+      }
+      await rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -945,6 +1101,59 @@ describe("managed lifecycle", () => {
       assert.deepEqual(h.recoveryPrompts, []);
       assert.equal(second.resumableSessions.sessions[0]?.claudeSessionId, h.claudeSessionId);
     } finally {
+      await deactivate();
+      h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
+    }
+  });
+
+  it("warns and excludes the default folder removed while a launch waits for configuration", async () => {
+    const h = resumeLifecycleHarness();
+    const roots = h.dependencies.workspace.workspaceFolders;
+    const docs = folder("docs", "file:///projects/docs", 1);
+    roots.push(docs);
+    const ids = roots.map((root) => root.uri.toString(true));
+    const staleConfig = {
+      schemaVersion: 2 as const, configuredRoots: ids, autoDefaultRootImport: false,
+      defaultRootOverride: ids[1]!,
+      sharedImportRootIds: [ids[1]!],
+      importsByRoot: { [ids[0]!]: [ids[1]!], [ids[1]!]: [] }
+    };
+    const warnings: string[] = [];
+    let requested!: () => void;
+    const waiting = new Promise<void>((resolve) => { requested = resolve; });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    let loads = 0;
+    try {
+      await activateWithDependencies(h.createContext(), {
+        ...h.dependencies,
+        notifications: {
+          ...h.dependencies.notifications,
+          showWarningMessage: async (message) => { warnings.push(message); return undefined; }
+        },
+        setup: {
+          configure: async () => undefined,
+          ensureConfigured: async () => {
+            if (++loads > 1) {
+              requested();
+              await hold;
+            }
+            return staleConfig;
+          }
+        }
+      });
+      const launching = h.commands.run(commandIds.newSession);
+      await waiting;
+      roots.pop();
+      release();
+      await launching;
+      const launched = h.ptys.spawnedSpecs[0];
+      assert.ok(launched);
+      assert.equal(launched.root.id, ids[0]);
+      assert.equal(launched.args.includes("--add-dir"), false);
+      assert.ok(warnings.includes("The configured default root is unavailable; using the first available root."));
+    } finally {
+      release();
       await deactivate();
       h.contexts.forEach((context) => context.subscriptions.forEach((subscription) => subscription.dispose()));
     }

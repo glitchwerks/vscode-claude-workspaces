@@ -9,6 +9,7 @@ export interface WorkspaceConfig {
   readonly autoDefaultRootImport: boolean;
   readonly configuredRoots: readonly RootId[];
   readonly defaultRootOverride?: RootId;
+  readonly sharedImportRootIds?: readonly RootId[];
   readonly importsByRoot: Readonly<Record<RootId, readonly RootId[]>>;
 }
 
@@ -42,6 +43,12 @@ export function parseWorkspaceConfig(value: unknown): WorkspaceConfig | undefine
   if (configuredRootSet.size !== configuredRoots.length) {
     return undefined;
   }
+  const sharedImportRootIds = value.sharedImportRootIds;
+  if (sharedImportRootIds !== undefined && (!isRootIdList(sharedImportRootIds) ||
+      new Set(sharedImportRootIds).size !== sharedImportRootIds.length ||
+      sharedImportRootIds.some((id) => !configuredRootSet.has(id)))) {
+    return undefined;
+  }
   if (
     value.defaultRootOverride !== undefined &&
     !configuredRootSet.has(value.defaultRootOverride)
@@ -72,6 +79,7 @@ export function parseWorkspaceConfig(value: unknown): WorkspaceConfig | undefine
     ...(value.defaultRootOverride === undefined
       ? {}
       : { defaultRootOverride: value.defaultRootOverride }),
+    ...(sharedImportRootIds?.length ? { sharedImportRootIds: [...sharedImportRootIds] } : {}),
     importsByRoot
   };
 }
@@ -103,6 +111,7 @@ export function reconcileConfig(
   rootIds: readonly RootId[]
 ): WorkspaceConfig {
   const currentRootSet = new Set(rootIds);
+  const sharedImportRootIds = config.sharedImportRootIds?.filter((id) => currentRootSet.has(id));
   const importsByRoot: Record<RootId, readonly RootId[]> = {};
 
   for (const sourceId of rootIds) {
@@ -120,8 +129,23 @@ export function reconcileConfig(
     currentRootSet.has(config.defaultRootOverride)
       ? { defaultRootOverride: config.defaultRootOverride }
       : {}),
+    ...(sharedImportRootIds?.length ? { sharedImportRootIds } : {}),
     importsByRoot
   };
+}
+
+/** Returns deduplicated automatic targets for sessions started in one folder. */
+export function automaticImportIds(
+  sharedImportRootIds: readonly RootId[],
+  sourceId: RootId,
+  automaticDefaultId?: RootId
+): readonly RootId[] {
+  const ids = new Set(sharedImportRootIds);
+  if (automaticDefaultId !== undefined) {
+    ids.add(automaticDefaultId);
+  }
+  ids.delete(sourceId);
+  return [...ids];
 }
 
 /** Returns whether a value is a non-null record. */
@@ -131,5 +155,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Returns whether a value is an array of URI root identifiers. */
 function isRootIdList(value: unknown): value is readonly RootId[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+  // Array.from normalizes sparse arrays (holes become undefined) so they fail the string check.
+  return Array.isArray(value) && Array.from(value).every((entry) => typeof entry === "string");
 }

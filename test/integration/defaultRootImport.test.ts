@@ -3,36 +3,12 @@ import * as vscode from "vscode";
 
 import { ConfigurationStore } from "../../src/config/configurationStore";
 import { SetupController } from "../../src/config/setupController";
-import { activateWithDependencies, createWorkspaceSetupPicker, deactivate, type WorkspaceSetupQuickInputApi } from "../../src/extension";
+import { activateWithDependencies, deactivate } from "../../src/extension";
 import { OutputLogger } from "../../src/logging/outputLogger";
 import { FakeManagedPtyFactory } from "../support/fakeManagedPty";
 import { MemoryMemento } from "../support/memoryMemento";
 
 describe("default-root import integration", () => {
-  for (const enabled of [true, false]) {
-    it(`preselects and accepts the ${enabled ? "enabled" : "disabled"} workspace import option`, async () => {
-      type QuickPick = ReturnType<WorkspaceSetupQuickInputApi["createQuickPick"]>;
-      const accept = new vscode.EventEmitter<void>();
-      const hide = new vscode.EventEmitter<void>();
-      const state = {
-        items: [] as QuickPick["items"], activeItems: [] as QuickPick["activeItems"],
-        selectedItems: [] as QuickPick["selectedItems"], placeholder: undefined,
-        onDidAccept: accept.event, onDidHide: hide.event,
-        show: () => undefined, hide: () => hide.fire(),
-        dispose: () => { accept.dispose(); hide.dispose(); }
-      };
-      const picker = createWorkspaceSetupPicker({
-        createQuickPick: () => state as unknown as QuickPick,
-        showQuickPick: async () => []
-      });
-      const selection = picker.chooseDefaultRootImport(enabled);
-      assert.equal(state.activeItems[0]?.autoDefaultRootImport, enabled);
-      state.selectedItems = state.items.filter(item => item.autoDefaultRootImport === !enabled);
-      accept.fire();
-      assert.equal(await selection, !enabled, "accepting disabled must return false, not cancellation");
-    });
-  }
-
   for (const scenario of ["new", "disabled", "self", "duplicate", "migrated"] as const) {
     it(`delivers ${scenario} default-root imports through activation and managed launch`, async () => {
       const folders = ["alpha", "beta", "gamma"].map((name, index) => ({
@@ -51,11 +27,7 @@ describe("default-root import integration", () => {
           importsByRoot: { [alpha]: [], [beta]: scenario === "duplicate" ? [alpha, gamma] : scenario === "migrated" ? [gamma] : [], [gamma]: [] }
         });
       }
-      const setup = new SetupController(new ConfigurationStore(state, () => assert.fail("valid state must not be reset")), {
-        chooseDefaultRoot: async () => null,
-        chooseDefaultRootImport: async initial => initial,
-        chooseImports: async (_source, _targets, initial) => initial
-      });
+      const setup = new SetupController(new ConfigurationStore(state, () => assert.fail("valid state must not be reset")), { edit: async (_roots, current, save) => save(current) });
       const handlers = new Map<string, () => unknown | PromiseLike<unknown>>();
       const ptys = new FakeManagedPtyFactory();
       const context = { subscriptions: [], workspaceState: state,

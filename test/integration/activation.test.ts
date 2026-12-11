@@ -15,13 +15,11 @@ import {
 } from "../../src/activation";
 import {
   activateWithDependencies,
-  createWorkspaceSetupPicker,
   deactivate
 } from "../../src/extension";
-import type {
-  ExtensionActivationDependencies,
-  WorkspaceSetupQuickInputApi
-} from "../../src/extension";
+import type { ExtensionActivationDependencies } from "../../src/extension";
+import { createSafeConfig } from "../../src/config/workspaceConfig";
+import { decodeHostMessage } from "../../src/panel/protocol";
 import { OutputLogger } from "../../src/logging/outputLogger";
 import {
   SessionPanelProvider,
@@ -622,55 +620,6 @@ describe("activation boundary", () => {
     }
   });
 
-  it("preselects the saved default root in the VS Code QuickPick", async () => {
-    const harness = setupQuickPickHarness();
-    const picker = createWorkspaceSetupPicker({
-      showQuickPick: async () => [],
-      createQuickPick: () => harness.quickPick
-    });
-    const roots = [
-      { id: "file:///alpha", label: "Alpha" },
-      { id: "file:///beta", label: "Beta" }
-    ];
-
-    const resultPromise = picker.chooseDefaultRoot(roots, "file:///beta");
-
-    assert.deepEqual(
-      harness.quickPick.activeItems.map(({ rootId }) => rootId),
-      ["file:///beta"]
-    );
-    harness.accept(
-      harness.quickPick.items.find(({ rootId }) => rootId === "file:///beta")!
-    );
-    assert.equal(await resultPromise, "file:///beta");
-  });
-
-  it("checks the saved imports in the VS Code multi-select QuickPick", async () => {
-    let displayedItems: readonly vscode.QuickPickItem[] = [];
-    const picker = createWorkspaceSetupPicker({
-      showQuickPick: async (items) => {
-        displayedItems = items;
-        return items.filter(({ picked }) => picked);
-      },
-      createQuickPick: () => setupQuickPickHarness().quickPick
-    });
-
-    const selected = await picker.chooseImports(
-      { id: "file:///alpha", label: "Alpha" },
-      [
-        { id: "file:///beta", label: "Beta" },
-        { id: "file:///gamma", label: "Gamma" }
-      ],
-      ["file:///gamma"]
-    );
-
-    assert.deepEqual(displayedItems.map(({ label, picked }) => ({ label, picked })), [
-      { label: "Beta", picked: false },
-      { label: "Gamma", picked: true }
-    ]);
-    assert.deepEqual(selected, ["file:///gamma"]);
-  });
-
   it("loads and owns the workspace-local resumable session store", async () => {
     const configDirectory = await mkdtemp(path.join(tmpdir(), "claude-activation-"));
     const priorConfigDirectory = process.env.CLAUDE_CONFIG_DIR;
@@ -688,7 +637,13 @@ describe("activation boundary", () => {
     let provider: vscode.WebviewViewProvider | undefined;
     try {
       const validId = "22222222-2222-4222-8222-222222222222";
-      await original.upsert({ ...original.sessions[0]!, claudeSessionId: validId, displayName: "Valid" });
+      const missing = original.sessions[0]!;
+      const valid = { ...missing, claudeSessionId: validId, displayName: "Valid" };
+      const unknown = {
+        ...missing, claudeSessionId: "44444444-4444-4444-8444-444444444444", displayName: "Unknown profile"
+      };
+      await original.upsert(valid);
+      await original.upsert({ ...unknown, transcriptConfigDirectory: null });
       const projectDirectory = path.join(configDirectory, "projects", "test-project");
       await mkdir(projectDirectory, { recursive: true });
       await writeFile(path.join(projectDirectory, `${validId}.jsonl`),
@@ -734,14 +689,44 @@ describe("activation boundary", () => {
       assert.deepEqual((posted[0] as { resumableSessions?: unknown[] }).resumableSessions, []);
       assert.deepEqual(posted.at(-1), {
         type: "resumableSessionsChanged",
-        sessions: store.sessions.filter((session) => session.claudeSessionId === validId)
+        sessions: [valid, { ...unknown, forgetOnly: true }]
       });
-      assert.equal(store.sessions.length, 2, "missing transcripts must not delete owned metadata");
+      assert.equal(store.sessions.length, 3, "missing transcripts must not delete owned metadata");
       const resumes: string[] = [];
+      const forgets: string[] = [];
       api.launchController.resumeSession = async (id) => { resumes.push(id); };
+      api.launchController.forgetSession = async (id) => { forgets.push(id); };
       harness.receivedMessage.fire({ type: "resumeSession", claudeSessionId: validId });
+      harness.receivedMessage.fire({ type: "resumeSession", claudeSessionId: unknown.claudeSessionId });
+      harness.receivedMessage.fire({ type: "forgetSession", claudeSessionId: unknown.claudeSessionId });
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.deepEqual(resumes, [validId]);
+      assert.deepEqual(forgets, [unknown.claudeSessionId]);
+      const pending = missing;
+      await store.updateExisting({ ...pending, forgetPending: true, transcriptConfigDirectory: configDirectory });
+      const latest = (posted as Array<{ type: string; sessions?: unknown[] }>)
+        .filter((message) => message.type === "resumableSessionsChanged").at(-1);
+      assert.ok(latest?.sessions?.some((session) =>
+        JSON.stringify(session) === JSON.stringify({ ...pending, forgetPending: true })
+      ), "pending deletion must remain visible without a transcript or exposing the config directory");
+      const alternateId = "33333333-3333-4333-8333-333333333333";
+      const alternateConfig = path.join(configDirectory, "alternate");
+      const alternateProject = path.join(alternateConfig, "projects", "test-project");
+      await mkdir(alternateProject, { recursive: true });
+      await writeFile(path.join(alternateProject, `${alternateId}.jsonl`),
+        '{"type":"user","message":{"role":"user","content":"alternate fixture"}}\n');
+      const alternateReady = new Promise<unknown>((resolve) => {
+        harness.view.webview.postMessage = async (message: { sessions?: Array<{ claudeSessionId: string }> }) => {
+          const row = message.sessions?.find((session) => session.claudeSessionId === alternateId);
+          if (row !== undefined) {
+            resolve(row);
+          }
+          return true;
+        };
+      });
+      const alternate = { ...pending, claudeSessionId: alternateId, displayName: "Other profile" };
+      await store.upsert({ ...alternate, transcriptConfigDirectory: alternateConfig });
+      assert.deepEqual(await alternateReady, { ...alternate, forgetOnly: true });
     } finally {
       context.subscriptions.forEach((subscription) => subscription.dispose());
       original.dispose();
@@ -1531,6 +1516,122 @@ describe("session panel provider", () => {
     }
   });
 
+  it("opens configuration when the panel is ready and saves only the current request", async () => {
+    const store = new ResumableSessionStore(new MemoryMemento(), () => undefined);
+    const sessionChanges = new vscode.EventEmitter<readonly ManagedSessionSnapshot[]>();
+    const receivedData = new vscode.EventEmitter<SessionDataEvent>();
+    const posted: unknown[] = [];
+    const harness = resolvedPanelView(posted, true);
+    const panel = new SessionPanelProvider({
+      extensionUri: vscode.Uri.file("C:/extensions/claude-workspaces"),
+      terminalFont: { fontFamily: "monospace", fontSize: 14, letterSpacing: 0, lineHeight: 1 },
+      sessions: { sessions: [], activeSessionId: undefined,
+        onDidChangeSessions: sessionChanges.event, onDidReceiveData: receivedData.event },
+      resumableSessions: store, actions: panelActions([])
+    });
+    try {
+      const roots = [{ id: "file:///alpha", label: "Alpha" }, { id: "file:///docs", label: "Docs" }]
+        .map((root) => ({ ...root, uri: vscode.Uri.parse(root.id) }));
+      const config = createSafeConfig(roots.map(({ id }) => id));
+      let saveAttempts = 0;
+      const pending = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+        if (++saveAttempts === 1) {
+          throw new Error("Transient write failure");
+        }
+        return draft;
+      });
+      assert.deepEqual(posted, []);
+      panel.resolveWebviewView(harness.view);
+      harness.receivedMessage.fire({ type: "ready" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const open = posted.map(decodeHostMessage).find((r) => r.ok && r.value.type === "workspaceConfigurationOpen");
+      assert.ok(open?.ok);
+      assert.equal(open.value.type, "workspaceConfigurationOpen");
+      const { requestId } = open.value;
+      const draft = { ...config, sharedImportRootIds: ["file:///docs"] };
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId: "stale", config: draft });
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(saveAttempts, 1);
+      assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationError", requestId });
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
+      assert.deepEqual(await pending, draft);
+      assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationClose", requestId });
+
+      let rejectSave!: (error: Error) => void;
+      const invalidated = panel.editWorkspaceConfiguration(roots, draft, () =>
+        new Promise<never>((_resolve, reject) => { rejectSave = reject; }));
+      const reopened = decodeHostMessage(posted.at(-1));
+      assert.ok(reopened.ok && reopened.value.type === "workspaceConfigurationOpen");
+      const reopenedId = reopened.value.requestId;
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId: reopenedId, config: draft });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      panel.cancelWorkspaceConfiguration();
+      rejectSave(new Error("Write failed after workspace folders changed"));
+      assert.equal(await invalidated, undefined);
+      assert.deepEqual(posted.at(-1), { type: "workspaceConfigurationClose", requestId: reopenedId });
+    } finally {
+      panel.dispose(); store.dispose(); sessionChanges.dispose(); receivedData.dispose();
+    }
+  });
+
+  it("keeps the workspace configuration draft alive while the panel is hidden and restores it on show", async () => {
+    const store = new ResumableSessionStore(new MemoryMemento(), () => undefined);
+    const sessionChanges = new vscode.EventEmitter<readonly ManagedSessionSnapshot[]>();
+    const receivedData = new vscode.EventEmitter<SessionDataEvent>();
+    const posted: unknown[] = [];
+    const harness = resolvedPanelView(posted, true);
+    const panel = new SessionPanelProvider({
+      extensionUri: vscode.Uri.file("C:/extensions/claude-workspaces"),
+      terminalFont: { fontFamily: "monospace", fontSize: 14, letterSpacing: 0, lineHeight: 1 },
+      sessions: { sessions: [], activeSessionId: undefined,
+        onDidChangeSessions: sessionChanges.event, onDidReceiveData: receivedData.event },
+      resumableSessions: store, actions: panelActions([])
+    });
+    try {
+      const roots = [{ id: "file:///alpha", label: "Alpha" }, { id: "file:///docs", label: "Docs" }]
+        .map((root) => ({ ...root, uri: vscode.Uri.parse(root.id) }));
+      const config = createSafeConfig(roots.map(({ id }) => id));
+      let saved: unknown;
+      let settled = false;
+      const pending = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+        saved = draft;
+        return draft;
+      });
+      void pending.then(() => { settled = true; });
+      panel.resolveWebviewView(harness.view);
+      harness.receivedMessage.fire({ type: "ready" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const open = decodeHostMessage(posted.find((m) =>
+        (m as { type?: string }).type === "workspaceConfigurationOpen"));
+      assert.ok(open.ok && open.value.type === "workspaceConfigurationOpen");
+      const { requestId } = open.value;
+
+      const countBeforeHide = posted.length;
+      harness.setVisible(false);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(settled, false, "hiding the panel must not resolve the pending editor");
+      assert.equal(
+        posted.slice(countBeforeHide).some((m) => (m as { type?: string }).type === "workspaceConfigurationClose"),
+        false, "hiding the panel must not post a close message");
+
+      harness.setVisible(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const reposted = posted.slice(countBeforeHide).filter((m) =>
+        (m as { type?: string }).type === "workspaceConfigurationOpen");
+      assert.equal(reposted.length, 1, "showing the panel re-posts the editor snapshot");
+      assert.equal((reposted[0] as { requestId: string }).requestId, requestId);
+      assert.equal(settled, false);
+
+      const draft = { ...config, sharedImportRootIds: ["file:///docs"] };
+      harness.receivedMessage.fire({ type: "workspaceConfigurationSave", requestId, config: draft });
+      assert.deepEqual(await pending, draft);
+      assert.deepEqual(saved, draft);
+    } finally {
+      panel.dispose(); store.dispose(); sessionChanges.dispose(); receivedData.dispose();
+    }
+  });
+
   it("does not resurrect live sessions or deliver eligibility results into a replacement view", async () => {
     const store = new ResumableSessionStore(new MemoryMemento(), () => undefined);
     const saved = {
@@ -2304,7 +2405,7 @@ describe("session panel provider", () => {
       },
       actions: panelActions([]),
       openExternal: async (uri) => {
-        opened.push(uri.toString(true));
+        opened.push(uri);
         return true;
       }
     });
@@ -2334,11 +2435,17 @@ describe("session panel provider", () => {
     harness.receivedMessage.fire({
       type: "openExternal",
       sessionId: session.id,
-      uri: "https://example.com/docs?q=claude#links"
+      uri: "https://user:pass@example.com/docs"
+    });
+    const encoded = "https://example.com/docs?q=a%26b%2Fc#part%2Ftwo";
+    harness.receivedMessage.fire({
+      type: "openExternal",
+      sessionId: session.id,
+      uri: encoded
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    assert.deepEqual(opened, ["https://example.com/docs?q=claude#links"]);
+    assert.deepEqual(opened, [encoded]);
     panel.dispose();
   });
 
@@ -2359,7 +2466,7 @@ describe("session panel provider", () => {
       },
       actions: panelActions([]),
       openExternal: async (uri) => {
-        opened.push(uri.toString(true));
+        opened.push(uri);
         return true;
       }
     });
@@ -2778,40 +2885,6 @@ describe("session panel provider", () => {
   });
 });
 
-type SetupQuickPick = ReturnType<WorkspaceSetupQuickInputApi["createQuickPick"]>;
-type SetupQuickPickItem = SetupQuickPick["items"][number];
-
-/** Creates a controllable VS Code QuickPick boundary for setup adapter tests. */
-function setupQuickPickHarness(): {
-  readonly quickPick: SetupQuickPick;
-  accept(item: SetupQuickPickItem): void;
-} {
-  const accepted = new vscode.EventEmitter<void>();
-  const hidden = new vscode.EventEmitter<void>();
-  const state = {
-    items: [] as readonly SetupQuickPickItem[],
-    activeItems: [] as readonly SetupQuickPickItem[],
-    selectedItems: [] as readonly SetupQuickPickItem[],
-    placeholder: undefined as string | undefined,
-    onDidAccept: accepted.event,
-    onDidHide: hidden.event,
-    show: () => undefined,
-    hide: () => hidden.fire(),
-    dispose: () => {
-      accepted.dispose();
-      hidden.dispose();
-    }
-  };
-
-  return {
-    quickPick: state as unknown as SetupQuickPick,
-    accept: (item) => {
-      state.selectedItems = [item];
-      accepted.fire();
-    }
-  };
-}
-
 /** Creates a complete managed-session fixture without relying on the implementation under test. */
 function panelSession(): ManagedSessionSnapshot {
   return {
@@ -2881,6 +2954,7 @@ function resolvedPanelView(posted: unknown[], initiallyVisible = false): {
     view: {
       get visible() { return visible; },
       webview,
+      show() {},
       onDidDispose: disposed.event,
       onDidChangeVisibility: visibilityChanged.event
     } as unknown as vscode.WebviewView

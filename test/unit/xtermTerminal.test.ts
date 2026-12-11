@@ -1,11 +1,54 @@
 import assert from "node:assert/strict";
 
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Terminal } from "@xterm/xterm";
+
 import {
   XtermTerminal,
   type XtermTerminalDependencies
 } from "../../src/panel/webview/xtermTerminal";
 
 describe("xterm terminal adapter", () => {
+  for (const [buffer, enterBuffer] of [["normal", ""], ["alternate", "\u001b[?1049h"]] as const) {
+    it(`preserves positioned PTY line feeds in the ${buffer} buffer`, async () => {
+      let terminal: Terminal | undefined;
+      const adapter = new XtermTerminal(
+        { background: "#000", foreground: "#fff", selectionBackground: "#777" },
+        { fontFamily: "monospace", fontSize: 14, letterSpacing: 0, lineHeight: 1 },
+        undefined,
+        {
+          createTerminal: options => {
+            terminal = new Terminal(options);
+            return terminal;
+          },
+          createFitAddon: () => new FitAddon(),
+          createWebLinksAddon: handler => new WebLinksAddon(handler),
+          createWebglAddon: () => { throw new Error("WebGL is unavailable in this parser test"); },
+          setTimeout: () => 0,
+          clearTimeout: () => undefined,
+          isCursorHidden: () => false,
+          setCursorHidden: () => undefined,
+          onUserInput: () => ({ dispose: () => undefined })
+        }
+      );
+
+      try {
+        assert.ok(terminal);
+        // ConPTY can use a bare LF to move down while keeping the current column.
+        await new Promise<void>(resolve => adapter.write(enterBuffer + "\u001b[2;5H\nUser", resolve));
+        await new Promise<void>(resolve => adapter.write("\u001b[3;5H✔ entry\u001b[4;5Habc\r\ndef", resolve));
+
+        const active = terminal.buffer.active;
+        assert.equal(active.type, buffer);
+        assert.equal(active.getLine(2)?.translateToString(true), "    ✔ entry");
+        assert.equal(active.getLine(4)?.translateToString(true), "def");
+      } finally {
+        adapter.dispose();
+      }
+    });
+  }
+
   it("exposes genuine user input separately while preserving cursor recovery", () => {
     const harness = createParseHarness();
     const adapter = harness.adapter as XtermTerminal & { onUserInput(listener: () => void): void };
@@ -122,7 +165,12 @@ describe("xterm terminal adapter", () => {
     assert.equal((adapter as XtermTerminal & { rendererKind: string }).rendererKind, "webgl");
     adapter.open({} as HTMLElement);
     adapter.paste("first line\nsecond line");
-    addonLinkHandler?.({} as MouseEvent, "https://example.com/docs");
+    addonLinkHandler?.({ ctrlKey: true } as MouseEvent, "https://example.com/docs");
+    options?.linkHandler?.activate(
+      { ctrlKey: true } as MouseEvent,
+      "https://example.com/docs?q=a%2Fb#links",
+      { start: { x: 1, y: 1 }, end: { x: 4, y: 1 } }
+    );
 
     assert.equal(options?.customGlyphs, true);
     assert.deepEqual(events, [
@@ -133,7 +181,10 @@ describe("xterm terminal adapter", () => {
       "open",
       "paste:first line\nsecond line"
     ]);
-    assert.deepEqual(openedLinks, ["https://example.com/docs"]);
+    assert.deepEqual(openedLinks, [
+      "https://example.com/docs",
+      "https://example.com/docs?q=a%2Fb#links"
+    ]);
   });
 
   it("skips zero-area fits", () => {

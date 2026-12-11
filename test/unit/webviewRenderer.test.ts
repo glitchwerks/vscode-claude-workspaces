@@ -14,6 +14,7 @@ import {
   type RendererWindow
 } from "../../src/panel/webview/renderer";
 import { decodeHostMessage, savedReplySessionIdentity, type TerminalFontMetrics, type WebviewMessage } from "../../src/panel/protocol";
+import { createWorkspaceConfigurationView } from "../../src/panel/webview/workspaceConfiguration";
 import type { ManagedSessionSnapshot } from "../../src/sessions/sessionTypes";
 import { createComposerView, type ComposerView, type ComposerViewOptions } from "../../src/panel/webview/composer/view";
 import { composerFirstUuid, composerSecondUuid, composerSession } from "../support/composerHarness";
@@ -171,15 +172,32 @@ describe("session webview renderer", () => {
       const terminal = h.stage.querySelector(".terminal-instance");
       assert.equal(slot.hidden,false);
       assert.equal(h.stage.hidden,false);
-      const sourceText = "Only Alpha has this reply";
+      const uri = "https://example.com/docs?q=a%2Fb#links";
+      const sourceText = "Only Alpha has this reply: " + uri;
+      const linkStart = sourceText.indexOf(uri);
+      const span = { start: linkStart, end: sourceText.length };
       const capture = { type:"savedReplyCaptured" as const, documentId,sessionId:alpha.id,
         identity:savedReplySessionIdentity(alpha)!,updateId:1,status:"captured" as const,
-        reply:{groupId:"alpha-reply",sourceText,nodes:[{nodeId:"only",kind:"text" as const,
-          sourceSpan:{start:0,end:sourceText.length},text:sourceText}],targets:[]}};
+        reply:{groupId:"alpha-reply",sourceText,nodes:[
+          {nodeId:"intro",kind:"text" as const,sourceSpan:{start:0,end:linkStart},text:sourceText.slice(0,linkStart)},
+          {nodeId:"link",kind:"link" as const,sourceSpan:span,href:uri,
+            children:[{nodeId:"link-text",kind:"text" as const,sourceSpan:span,text:uri}]}
+        ],targets:[]}};
       h.terminals[0]!.element.focus();
       h.renderer.handleMessage(capture);
       assert.equal(h.document.activeElement,h.terminals[0]!.element);
       assert.match(slot.textContent!,/Only Alpha/);
+      const replyLink = slot.querySelector<HTMLAnchorElement>("a[href]");
+      assert.ok(replyLink);
+      assert.equal(replyLink.getAttribute("href"), uri);
+      const open = { type: "openExternal", sessionId: alpha.id, uri };
+      let bubbled = 0;
+      h.document.addEventListener("click", event => {
+        if (event.target === replyLink) bubbled += 1;
+      });
+      replyLink.click();
+      assert.equal(bubbled, 0, "VS Code must receive the link solely through the host bridge");
+      assert.deepEqual(h.messages.filter(message => message.type === "openExternal"), [open]);
       h.document.querySelector<HTMLButtonElement>("[data-bottom-pane=prompt]")!.click();
       assert.equal(slot.hidden,true);
       toggle.click();
@@ -188,6 +206,8 @@ describe("session webview renderer", () => {
       h.renderer.handleMessage({type:"activeSessionChanged",activeSessionId:beta.id});
       h.renderer.handleMessage(capture);
       assert.doesNotMatch(slot.textContent!,/Only Alpha/);
+      replyLink.click();
+      assert.deepEqual(h.messages.filter(message => message.type === "openExternal"), [open]);
       assert.equal(slot.hidden,false);
       const respond = [...slot.querySelectorAll("button")].find(button=>button.textContent==="Respond in terminal");
       assert.ok(respond);
@@ -509,6 +529,10 @@ describe("session webview renderer", () => {
     h.renderer.handleMessage({type:"composerRecoveryPage",documentId,requestId:next.requestId,page:{revision:1,rows:[row]},actions:["restoreDraft"]});
     const restore=h.document.querySelector<HTMLButtonElement>("[data-restore-draft]");assert.ok(restore);restore.click();
     assert.deepEqual(h.messages.at(-1),{type:"composerRestoreDraft",documentId,claudeSessionId:afterUuid,expectedRevision:4});
+    const forget = h.document.querySelector<HTMLButtonElement>("[data-forget-draft]");
+    assert.ok(forget);
+    forget.click();
+    assert.deepEqual(h.messages.at(-1), { type: "forgetDraft", claudeSessionId: afterUuid });
     h.renderer.handleMessage({type:"composerRecoveryInvalidated",documentId,revision:2});
     const current=h.messages.at(-1);assert.ok(current?.type==="composerRequestRecovery");
     h.renderer.handleMessage({type:"composerRecoveryPage",documentId,requestId:next.requestId,page:{revision:1,rows:[row]},actions:["restoreDraft"]});
@@ -900,6 +924,33 @@ describe("session webview renderer", () => {
       buttons[0]!.querySelector(".resume-session-name")!
     ).textOverflow, "ellipsis");
     assert.equal(region.hidden, true);
+  });
+
+  it("offers to finish forgetting a pending deletion in place of Resume", () => {
+    const harness = createRendererHarness(true);
+    const claudeSessionId = "11111111-1111-4111-8111-111111111111";
+    const session = {
+      claudeSessionId, displayName: "Saved", rootId: "file:///alpha", rootLabel: "Alpha",
+      rootPath: "C:/alpha", createdAt: "2026-09-01T10:00:00.000Z", lastLaunchedAt: "2026-09-02T10:00:00.000Z"
+    };
+    harness.renderer.handleMessage({ type: "hydrate", sessions: [], activeSessionId: undefined, terminalFont,
+      resumableSessions: [{ ...session, forgetPending: true }]
+    });
+
+    const retry = harness.document.querySelector<HTMLButtonElement>("button[data-resume-session-id]");
+    assert.ok(retry);
+    assert.match(retry.getAttribute("aria-label") ?? "", /^Finish forgetting Saved/);
+    assert.equal(retry.querySelector(".resume-session-time")?.textContent, "Finish forgetting");
+    retry.click();
+    assert.deepEqual(harness.messages.at(-1), { type: "forgetSession", claudeSessionId });
+    harness.renderer.handleMessage({ type: "resumableSessionsChanged", sessions: [{ ...session, forgetOnly: true }] });
+    const alternate = harness.document.querySelector<HTMLButtonElement>("button[data-resume-session-id]");
+    assert.ok(alternate);
+    assert.match(alternate.getAttribute("aria-label") ?? "", /^Forget Saved.*Transcript unavailable in this Claude profile/);
+    assert.equal(alternate.querySelector(".resume-session-time")?.textContent, "Transcript unavailable in this Claude profile");
+    alternate.click();
+    assert.deepEqual(harness.messages.at(-1), { type: "forgetSession", claudeSessionId });
+    harness.renderer.dispose();
   });
 
   it("renders concise relative launch ages with exact local timestamps", () => {
@@ -2905,6 +2956,7 @@ describe("companion browser bootstrap",()=>{
       runInNewContext(compiled,{exports:{},require:(name:string)=>{
         if(name==="./renderer")return {createSessionRenderer:(value:Record<string,unknown>)=>{options=value;return {handleMessage:()=>{}};}};
         if(name==="../protocol")return {decodeHostMessage};
+        if(name==="./workspaceConfiguration")return {createWorkspaceConfigurationView};
         return {};
       },document,crypto:{randomUUID:()=>{uuids++;return "88888888-8888-4888-8888-888888888888";}},
       acquireVsCodeApi:()=>({postMessage:()=>{},getState:()=>undefined,setState:()=>{}}),

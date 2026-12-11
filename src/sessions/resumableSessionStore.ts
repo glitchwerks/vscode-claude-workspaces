@@ -17,6 +17,9 @@ export interface ResumableSessionSnapshot {
   readonly rootPath: string;
   readonly createdAt: string;
   readonly lastLaunchedAt: string;
+  /** Null records a launch whose config location could not be resolved. */
+  readonly transcriptConfigDirectory?: string | null;
+  readonly forgetPending?: true;
 }
 
 /** Version-1 workspace-state document for persisted resumable session metadata. */
@@ -73,6 +76,18 @@ export class ResumableSessionStore implements vscode.Disposable {
     });
   }
 
+  /** Creates an entry only if no queued mutation has claimed its UUID. */
+  insertIfAbsent(session: ResumableSessionSnapshot): Promise<boolean> {
+    return this.enqueue(async () => {
+      const normalized = createSnapshot(session);
+      if (this.currentSessions.some((candidate) => candidate.claudeSessionId === normalized.claudeSessionId)) {
+        return false;
+      }
+      await this.persist([...this.currentSessions, normalized]);
+      return true;
+    });
+  }
+
   /** Replaces metadata only if the record still exists when this queued mutation runs. */
   updateExisting(session: ResumableSessionSnapshot): Promise<void> {
     return this.enqueue(async () => {
@@ -84,6 +99,27 @@ export class ResumableSessionStore implements vscode.Disposable {
       await this.persist(this.currentSessions.map((candidate) =>
         candidate.claudeSessionId === normalized.claudeSessionId ? normalized : candidate
       ));
+    });
+  }
+
+  /** Moves an existing resume entry to its new conversation and optionally records its launch profile. */
+  replaceSessionId(
+    previousId: string, nextId: string, transcriptConfigDirectory?: string | null
+  ): Promise<"replaced" | "missing-source" | "destination-exists"> {
+    return this.enqueue(async () => {
+      if (this.currentSessions.some((session) => session.claudeSessionId === nextId)) {
+        return "destination-exists";
+      }
+      const source = this.currentSessions.find((session) => session.claudeSessionId === previousId);
+      if (source === undefined) {
+        return "missing-source";
+      }
+      const replacement = createSnapshot({
+        ...source, claudeSessionId: nextId,
+        ...(transcriptConfigDirectory === undefined ? {} : { transcriptConfigDirectory })
+      });
+      await this.persist(this.currentSessions.map((session) => session === source ? replacement : session));
+      return "replaced";
     });
   }
 
@@ -130,9 +166,9 @@ export class ResumableSessionStore implements vscode.Disposable {
   }
 
   /** Queues a mutation so each operation reads the result of every preceding write. */
-  private enqueue(operation: () => Promise<void>): Promise<void> {
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const operationResult = this.writeChain.then(operation);
-    this.writeChain = operationResult.catch(() => undefined);
+    this.writeChain = operationResult.then(() => undefined, () => undefined);
     return operationResult;
   }
 
@@ -184,6 +220,11 @@ function createSnapshot(value: unknown): ResumableSessionSnapshot {
   const rootPath = readRequiredString(value.rootPath);
   const createdAt = readIsoTimestamp(value.createdAt);
   const lastLaunchedAt = readIsoTimestamp(value.lastLaunchedAt);
+  const transcriptConfigDirectory = value.transcriptConfigDirectory == null
+    ? value.transcriptConfigDirectory : readRequiredString(value.transcriptConfigDirectory);
+  if (value.forgetPending !== undefined && value.forgetPending !== true) {
+    throw new TypeError("Invalid pending Claude session deletion.");
+  }
   return Object.freeze({
     claudeSessionId,
     displayName,
@@ -191,7 +232,9 @@ function createSnapshot(value: unknown): ResumableSessionSnapshot {
     rootLabel,
     rootPath,
     createdAt,
-    lastLaunchedAt
+    lastLaunchedAt,
+    ...(transcriptConfigDirectory === undefined ? {} : { transcriptConfigDirectory }),
+    ...(value.forgetPending === true ? { forgetPending: true as const } : {})
   });
 }
 

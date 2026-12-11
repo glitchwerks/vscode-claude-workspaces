@@ -208,7 +208,8 @@ describe("panel protocol", () => {
   });
 
   it("validates complete resumable arrays in hydration and incremental messages", () => {
-    for (const sessions of [[], [resumable]]) {
+    for (const sessions of [[], [resumable], [{ ...resumable, forgetPending: true }],
+      [{ ...resumable, forgetOnly: true }]]) {
       for (const message of [
         { type: "hydrate", sessions: [], resumableSessions: sessions,
           activeSessionId: undefined,
@@ -263,20 +264,18 @@ describe("panel protocol", () => {
   });
 
   it("accepts Forget only with a canonical Claude session UUID and no extra fields", () => {
-    const message = { type: "forgetSession", claudeSessionId: resumable.claudeSessionId };
-
-    assert.deepEqual(decodeWebviewMessage(message), { ok: true, value: message });
-    for (const invalid of [
-      { type: "forgetSession", claudeSessionId: "session-alpha" },
-      { type: "forgetSession", claudeSessionId: resumable.claudeSessionId, command: "cmd.exe" }
-    ]) {
-      assert.equal(decodeWebviewMessage(invalid).ok, false);
+    for (const type of ["forgetSession", "forgetDraft"]) {
+      const message = { type, claudeSessionId: resumable.claudeSessionId };
+      assert.deepEqual(decodeWebviewMessage(message), { ok: true, value: message });
+      assert.equal(decodeWebviewMessage({ ...message, claudeSessionId: "session-alpha" }).ok, false);
+      assert.equal(decodeWebviewMessage({ ...message, transcriptConfigDirectory: "untrusted" }).ok, false);
     }
   });
 
   it("rejects incomplete, duplicate, sparse, malformed and privileged resumable records", () => {
     const invalidRecords: unknown[] = [null, {}, { ...resumable, claudeSessionId: "bad" },
-      { ...resumable, command: "cmd.exe" }, { ...resumable, args: ["--resume"] }];
+      { ...resumable, command: "cmd.exe" }, { ...resumable, args: ["--resume"] },
+      { ...resumable, forgetPending: false }, { ...resumable, transcriptConfigDirectory: "host-only" }];
     for (const key of Object.keys(resumable)) {
       const missing = { ...resumable } as Record<string, unknown>;
       delete missing[key];

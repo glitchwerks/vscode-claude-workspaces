@@ -27,7 +27,7 @@ Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/item
 code --install-extension cbeaulieu-gt.vscode-claude-workspaces
 ```
 
-For the published **0.11.3 testing prerelease**:
+For the **0.13.x testing prerelease**:
 
 ```bash
 code --install-extension cbeaulieu-gt.vscode-claude-workspaces --pre-release
@@ -35,8 +35,9 @@ code --install-extension cbeaulieu-gt.vscode-claude-workspaces --pre-release
 
 Stable **0.12.0** is published from the validated 0.11.3 snapshot; see its
 [publication receipt](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185).
-The **0.13.x** development line is registered for the copying companion (#215);
-no 0.13.x release is published. The composer screenshots were captured on
+The **0.13.x** testing prereleases include the copying companion (#215). See
+[GitHub Releases](https://github.com/glitchwerks/vscode-claude-workspaces/releases)
+for the published builds. The composer screenshots were captured on
 0.11.2 and illustrate features available in published stable 0.12.0.
 Physical keyboard/layout, activity/notification and original typing/rendering
 acceptance remain open under [release planning #215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215).
@@ -53,13 +54,18 @@ windows and untitled workspaces are not supported.
 Choose a default folder and directed imports so Claude can work across your
 frontend, backend, and documentation.
 
-![Workspace configuration choosing cross-folder imports for a sample workspace](https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/ef5fd48f4b676881a8730afbf8e583e70565ca11/media/screenshots/workspace-configuration.png)
+Open **Configure Workspace…** in the Claude Workspaces panel to edit saved
+imports and choose folders to include automatically in every other folder.
+
+![Configure Workspace dialog with automatic and per-session folder imports](https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/e0c2e4e11ca5e0758568b15bd058228467621289/media/screenshots/configure-workspace-dialog.png)
 
 ### Switch sessions and resume conversations
 
 Switch between live sessions from the tab strip or **Sessions** picker. Open
 **Actions → Resume Session…** to search saved conversations by name or launch
-folder. **Configure** opens workspace settings from the top bar.
+folder. Use the row’s **Forget Session** action to delete its local Claude
+transcript after confirmation. **Configure** opens workspace settings from the
+top bar.
 
 ![Earlier stable layout showing named live sessions and saved conversations](https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/ef5fd48f4b676881a8730afbf8e583e70565ca11/media/screenshots/session-tabs.png)
 
@@ -119,7 +125,7 @@ multi-root workspace in that host and start a session. Manual session testing
 also needs Claude Code installed.
 
 The versioned pre-release branch **`prerelease/0.13.x`** is the registered
-feature integration line (#220), initialized with development package 0.13.0.
+feature integration line (#220).
 Main retains the published 0.12.0 stable package; publishing requires separate
 approval. Run `npm run test:integration` for extension-host checks.
 

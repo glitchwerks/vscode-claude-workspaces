@@ -24,12 +24,26 @@ const SNORETOAST_LICENSE_PATH = "media/attention/snoretoast/COPYING.LGPL-3";
 const SNORETOAST_PROVENANCE_PATH = "media/attention/snoretoast/README.md";
 const SNORETOAST_SHA256 = "6f923279ddb75dfaad02dcee1580a6122290802cbf1fc5ffc6f5db7e3a2f01d4";
 const SCREENSHOT_PATHS = [
-  "media/screenshots/workspace-configuration.png",
+  "media/screenshots/configure-workspace-dialog.png",
   "media/screenshots/session-tabs.png",
   "media/screenshots/running-session.png",
   "media/screenshots/prompt-composer-prerelease.png",
   "media/screenshots/prompt-preview-prerelease.png"
 ] as const;
+const PROMOTED_SCREENSHOT_SHA = "ef5fd48f4b676881a8730afbf8e583e70565ca11";
+// Commit that first contains the screenshot (absent at the promoted SHA).
+const SCREENSHOT_PIN_SHAS: Readonly<Record<(typeof SCREENSHOT_PATHS)[number], string>> = {
+  "media/screenshots/configure-workspace-dialog.png": "e0c2e4e11ca5e0758568b15bd058228467621289",
+  "media/screenshots/session-tabs.png": PROMOTED_SCREENSHOT_SHA,
+  "media/screenshots/running-session.png": PROMOTED_SCREENSHOT_SHA,
+  "media/screenshots/prompt-composer-prerelease.png": PROMOTED_SCREENSHOT_SHA,
+  "media/screenshots/prompt-preview-prerelease.png": PROMOTED_SCREENSHOT_SHA
+};
+
+function screenshotUrl(screenshotPath: (typeof SCREENSHOT_PATHS)[number]): string {
+  return "https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/" +
+    SCREENSHOT_PIN_SHAS[screenshotPath] + "/" + screenshotPath;
+}
 
 function markdownLinks(markdown: string): readonly string[] {
   const prose = markdown.replace(/^```[^\r\n]*[\r\n][\s\S]*?^```\s*$/gm, "");
@@ -351,7 +365,7 @@ describe("Marketplace package assets", () => {
       assert.match(notes, new RegExp("#" + issue + "\\b"));
     }
     for (const image of SCREENSHOT_PATHS) {
-      assert.ok(readme.includes("https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/ef5fd48f4b676881a8730afbf8e583e70565ca11/" + image));
+      assert.ok(readme.includes(screenshotUrl(image)));
     }
   });
 
@@ -455,9 +469,7 @@ describe("Marketplace package assets", () => {
       const readme = fs.readFileSync("README.md", "utf8");
       const imagePaths = [...readme.matchAll(/!\[[^\]]+\]\(([^\s)]+)\)/g)]
         .map((match) => match[1]);
-      const sourceUrl = "https://raw.githubusercontent.com/glitchwerks/vscode-claude-workspaces/" +
-        "ef5fd48f4b676881a8730afbf8e583e70565ca11/" + screenshotPath;
-      assert.ok(imagePaths.includes(sourceUrl),
+      assert.ok(imagePaths.includes(screenshotUrl(screenshotPath)),
         `README does not embed ${screenshotPath} with nonempty alt text`);
     });
   }

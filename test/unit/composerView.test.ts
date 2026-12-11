@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ComposerController, type ComposerSessionContext } from "../../src/composer/composerController";
+import { ComposerStore } from "../../src/composer/composerStore";
 import { createComposerView } from "../../src/panel/webview/composer/view";
 import type { ComposerEditor, ComposerEditorOptions } from "../../src/panel/webview/composer/editor";
 import type { ComposerHostMessage, ComposerWebviewMessage } from "../../src/panel/composerProtocol";
 import type { DraftState } from "../../src/composer/composerTypes";
 import type { ComposerReferenceContext } from "../../src/panel/webview/composer/referenceDecorations";
-import { composerFirstUuid as id, composerSecondUuid as second, composerSession } from "../support/composerHarness";
+import { composerFirstUuid as id, composerSecondUuid as second, composerSession, ComposerMemento } from "../support/composerHarness";
 
 const target={sessionId:"pty-one",claudeSessionId:id,generation:second};
 const hydration:Extract<ComposerHostMessage,{type:"composerHydrate"}>={type:"composerHydrate",capability:{status:"available",target},session:composerSession(),visible:true,layout:{splitRatio:0.4},favorites:[],canSubmit:true};
@@ -111,6 +114,8 @@ describe("embedded composer view",()=>{
       h.view.handleHostMessage({type:"composerImportStatus",target:{...target,generation:id},revision:1,status:"moved"});assert.doesNotMatch(h.parent.textContent??"",/Moved Claude input/);
       h.view.handleHostMessage({type:"composerImportStatus",target,revision:1,status:"moved"});assert.match(h.parent.textContent??"",/Moved Claude input/);
       h.view.handleHostMessage({type:"composerImportStatus",target,revision:1,status:"unsaved"});assert.match(h.parent.textContent??"",/could not be saved/);
+      h.view.handleHostMessage({type:"composerImportStatus",target,revision:1,status:"incomplete"});
+      assert.match(h.parent.textContent ?? "", /Claude kept the original paste/);
     }finally{h.view.dispose();h.dom.window.close();}
   });
   it("returns focus to Claude when the native toggle hides an editor while focus is outside its pane",()=>{
@@ -437,6 +442,46 @@ describe("embedded composer view",()=>{
     h.document.querySelector<HTMLButtonElement>("#terminal")!.focus();h.view.hydrate(hydration);
     assert.equal(h.document.activeElement?.id,"terminal");
   });
+  it("keeps an in-transit edit when a higher-revision draft is copied after clear", async () => {
+    const h = harness();
+    const store = new ComposerStore(new ComposerMemento());
+    const source = composerSession(id, "previous conversation", 50);
+    const current = { ...target, claudeSessionId: second, generation: id };
+    const context: ComposerSessionContext = { ...current, rootId: source.rootId, rootPath: source.rootPath,
+      displayName: source.displayName, canSubmit: false };
+    const controller = new ComposerController({
+      store,
+      adapter: { listCommands: async () => [], submit: async () => { throw new Error("Unexpected native submit."); },
+        disposeSession: async () => undefined },
+      resolveSession: () => context,
+      liveSessions: () => [context],
+      documentId: () => id,
+      emit: message => { if (message.type === "composerHydrate") h.view.hydrate(message); },
+      validateRestore: async () => false,
+      launchRestore: async () => undefined
+    });
+    try {
+      await store.saveDraft(source);
+      await controller.select(current.sessionId, current.generation, false);
+      h.edit("typed before the host received this edit", 1);
+      await controller.carryForwardDraft(source.claudeSessionId, context);
+
+      assert.equal(h.editor.getDraft().text, "typed before the host received this edit");
+      const changes = h.messages.filter(message => message.type === "composerDraftChanged");
+      assert.deepEqual(changes.map(message => message.draft.revision), [1, 2]);
+      const saves = changes.map(message => controller.updateDraft(message.target, message.draft));
+      await controller.flush();
+      assert.deepEqual(await Promise.all(saves), ["stale", "saved"]);
+      assert.deepEqual(store.get(second)?.draft, changes.at(-1)?.draft);
+      assert.deepEqual(store.getRecoverable(source.claudeSessionId), source);
+    } finally {
+      controller.dispose();
+      store.dispose();
+      h.view.dispose();
+      h.dom.window.close();
+    }
+  });
+
   it("retains newer edits and rebases an equal-revision host clear conflict",()=>{
     const h=harness();h.edit("new local text",2);
     h.view.hydrate({...hydration,session:composerSession(id,"",2)});
@@ -510,14 +555,75 @@ describe("embedded composer view",()=>{
     h.edit("manual /missing:review",2);assert.equal(h.editor.getDraft().text,"manual /missing:review");
     assert.equal(h.messages.filter(m=>m.type==="composerSubmit").length,0);
   });
-  it("replaces the typed @ marker with the chosen file without duplicating it or sending",()=>{
-    const h=harness();try{
-      h.edit("See @",2);h.fileReference(4,5);
-      assert.equal(h.messages.filter(m=>m.type==="composerPickFile").length,1);
-      h.view.handleHostMessage({type:"composerInsertText",target,requestId:second,expectedRevision:2,text:'@"file name.md"'});
-      assert.equal(h.editor.getDraft().text,'See @"file name.md"');
-      assert.equal(h.messages.some(m=>m.type==="composerSubmit"),false);
-    }finally{h.view.dispose();h.dom.window.close();}
+  it("keeps typing in one file search while workspace results are pending", () => {
+    const h = harness();
+    try {
+      h.edit("See @ for details", 2);
+      h.fileReference(4, 5);
+      const search = h.parent.querySelector<HTMLInputElement>('input[aria-label="Search workspace files"]');
+      assert.ok(search);
+      assert.equal(h.document.activeElement, search);
+
+      search.value = "te";
+      search.dispatchEvent(new h.dom.window.Event("input", { bubbles: true }));
+      h.view.handleHostMessage({
+        type: "composerFileOptions", documentId: id, target, requestId: second,
+        items: [
+          { label: "temporary.md", description: "notes/temporary.md" },
+          { label: "test file.md", description: "docs/test file.md" }
+        ]
+      });
+      assert.equal(search.value, "te");
+      assert.equal(h.document.activeElement, search);
+      search.value += "st";
+      search.dispatchEvent(new h.dom.window.Event("input", { bubbles: true }));
+      search.dispatchEvent(new h.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      assert.ok(h.messages.some(message => message.type === "composerChooseFile" && message.index === 1));
+
+      h.view.handleHostMessage({ type: "composerInsertText", target, requestId: second, expectedRevision: 2,
+        text: '@"docs/test file.md"' });
+      assert.equal(h.editor.getDraft().text, 'See @"docs/test file.md" for details');
+      assert.equal(h.document.activeElement, h.input);
+      assert.equal(h.messages.some(message => message.type === "composerSubmit"), false);
+    } finally { h.view.dispose(); h.dom.window.close(); }
+  });
+  it("keeps keyboard focus and the search text when a selected inline file disappears", () => {
+    const h = harness(hydration, randomUUID);
+    try {
+      h.edit("Use @", 2);
+      h.fileReference(4, 5);
+      const request = h.messages.filter(message => message.type === "composerSearchFiles").at(-1);
+      assert.ok(request);
+      const search = h.parent.querySelector<HTMLInputElement>('input[aria-label="Search workspace files"]')!;
+      const press = (key: string) => search.dispatchEvent(
+        new h.dom.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+      );
+      search.value = "test";
+      h.view.handleHostMessage({ type: "composerFileOptions", documentId: id, target,
+        requestId: request.requestId, items: [{ label: "test.md", description: "docs/test.md" }] });
+      press("ArrowDown");
+      const choice = h.document.activeElement as HTMLButtonElement;
+      assert.equal(choice.tagName, "BUTTON");
+      choice.click();
+      assert.equal(h.document.activeElement, search);
+
+      h.view.handleHostMessage({ type: "composerFileOptions", documentId: id, target,
+        requestId: request.requestId, items: [] });
+      const retry = h.messages.filter(message => message.type === "composerSearchFiles").at(-1);
+      assert.ok(retry);
+      assert.notEqual(retry.requestId, request.requestId);
+      assert.equal(search.value, "test");
+      assert.equal(h.document.activeElement, search);
+
+      press("Escape");
+      assert.equal(h.document.activeElement, h.input);
+      h.view.handleHostMessage({ type: "composerInsertText", target,
+        requestId: request.requestId, expectedRevision: 2, text: '@"docs/test.md"' });
+      assert.equal(h.editor.getDraft().text, "Use @");
+    } finally {
+      h.view.dispose();
+      h.dom.window.close();
+    }
   });
   it("inserts a picked file at the requested selection after a caret-only change",()=>{
     const h=harness();try{

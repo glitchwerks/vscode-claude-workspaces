@@ -58,6 +58,42 @@ async function harness(version="2.1.299",files:Partial<ComposerFilesOptions>={},
 const draft=(text:string)=>({revision:1,text,selection:{anchor:0,head:text.length}});
 
 describe("composer host composition",()=>{
+  it("validates a selected inline file again after discovery", async () => {
+    let fileStillPresent = true;
+    let nativePicks = 0;
+    const h = await harness("2.1.330", {
+      findFiles: async root => [path.join(root, "docs", "test file.md")],
+      realpath: async file => file,
+      isFile: async () => fileStillPresent,
+      pick: async () => { nativePicks += 1; return undefined; }
+    });
+    try {
+      const session = await h.manager.launch(h.spec, { claudeSessionId: first });
+      assert.ok(session);
+      await h.runtime.documentReady();
+      const target = h.runtime.targetFor(session.id)!;
+      for (const [id, presentAfterDiscovery] of [[requestId, false], [second, true]] as const) {
+        fileStillPresent = true;
+        await h.runtime.handle({ type: "composerSearchFiles", documentId, target, requestId: id });
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.deepEqual(h.messages.at(-1), {
+          type: "composerFileOptions", documentId, target, requestId: id,
+          items: [{ label: "test file.md", description: path.join("docs", "test file.md") }]
+        });
+        fileStillPresent = presentAfterDiscovery;
+        await h.runtime.handle({ type: "composerChooseFile", documentId, target, requestId: id, index: 0 });
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.deepEqual(h.messages.at(-1), presentAfterDiscovery ? {
+          type: "composerInsertText", target, requestId: id, expectedRevision: 0, text: '@"docs/test file.md"'
+        } : {
+          type: "composerFileOptions", documentId, target, requestId: id, items: []
+        });
+      }
+      assert.equal(nativePicks, 0);
+    } finally {
+      await h.close();
+    }
+  });
   it("captures after late native readiness without reopening the editor",async function(){
     this.timeout(8_000);
     const h=await harness("2.1.322",{},false);let reads=0,clears=0;
@@ -390,6 +426,107 @@ describe("composer host composition",()=>{
       assert.notEqual(h.runtime.targetFor(resumed.id)?.generation,original.generation);assert.equal(h.runtime.controller.getDraft(h.runtime.targetFor(resumed.id)!)?.text,"retain after exit");
     }finally{await h.close();}
   });
+  it("keeps unsent text and selection after a clear without reusing the native binding", async () => {
+    const h = await harness();
+    try {
+      await h.store.saveDraft({ ...composerSession(first, "", 0), rootId: "root", rootPath: h.spec.cwd });
+      await h.store.recordAccepted(first, requestId, "previous prompt");
+      const session = await h.manager.launch(h.spec, { claudeSessionId: first });
+      assert.ok(session);
+      await h.runtime.documentReady();
+      const previous = h.runtime.targetFor(session.id);
+      assert.ok(previous);
+      assert.equal(h.runtime.contextFor(session.id)?.canSubmit, true);
+      const unsent = { ...draft("unfinished prompt"), revision: 50, selection: { anchor: 10, head: 4 } };
+      const copied = { ...unsent, revision: 1 };
+      const saving = h.runtime.handle({ type: "composerDraftChanged", target: previous, draft: unsent });
+
+      h.manager.replaceClaudeSessionId(session.id, first, second);
+      const current = h.runtime.targetFor(session.id);
+      assert.ok(current);
+      assert.equal(current.claudeSessionId, second);
+      assert.notEqual(current.generation, previous.generation);
+      await saving;
+      for (let tick = 0; tick < 20 && h.store.get(second) === undefined; tick++) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+
+      assert.deepEqual(h.runtime.controller.getDraft(current), copied);
+      assert.deepEqual(h.store.get(second)?.draft, copied);
+      assert.deepEqual(h.store.get(second)?.recent, []);
+      assert.deepEqual(h.store.get(first)?.recent, ["previous prompt"]);
+      assert.deepEqual(h.store.getRecoverable(first)?.draft, unsent);
+      assert.equal(h.bindings.get(session.id), undefined);
+      assert.equal(h.runtime.contextFor(session.id)?.canSubmit, false);
+      await h.runtime.handle({ type: "composerSubmit", request: { target: current, submissionId: requestId, draft: copied } });
+      await h.runtime.handle({ type: "composerSubmit", request: { target: previous, submissionId: requestId, draft: unsent } });
+      assert.deepEqual(h.submitted, []);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("keeps both drafts when the editor changes during the clear handoff", async () => {
+    const h = await harness();
+    try {
+      const session = await h.manager.launch(h.spec, { claudeSessionId: first });
+      assert.ok(session);
+      await h.runtime.documentReady();
+      const previous = h.runtime.targetFor(session.id);
+      assert.ok(previous);
+      const saving = h.runtime.handle({ type: "composerDraftChanged", target: previous, draft: draft("prior draft") });
+      await h.runtime.controller.flush();
+      await saving;
+
+      const held = h.state.holdNextWrite();
+      let editing: Promise<void> | undefined;
+      try {
+        h.manager.replaceClaudeSessionId(session.id, first, second);
+        await held.started;
+        const current = h.runtime.targetFor(session.id);
+        assert.ok(current);
+        editing = h.runtime.handle({ type: "composerDraftChanged", target: current, draft: draft("new edit") });
+      } finally {
+        held.release();
+      }
+      await h.runtime.controller.flush();
+      await editing;
+      assert.equal(h.store.getRecoverable(first)?.draft.text, "prior draft");
+      assert.equal(h.store.get(second)?.draft.text, "new edit");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("keeps the previous draft recoverable when the clear handoff write fails", async () => {
+    const h = await harness();
+    try {
+      const session = await h.manager.launch(h.spec, { claudeSessionId: first });
+      assert.ok(session);
+      await h.runtime.documentReady();
+      const previous = h.runtime.targetFor(session.id);
+      assert.ok(previous);
+      const saving = h.runtime.handle({ type: "composerDraftChanged", target: previous, draft: draft("recoverable draft") });
+      await h.runtime.controller.flush();
+      await saving;
+
+      const held = h.state.holdNextWrite();
+      try {
+        h.manager.replaceClaudeSessionId(session.id, first, second);
+        await held.started;
+        h.state.failNext = true;
+      } finally {
+        held.release();
+      }
+      await h.runtime.controller.flush();
+      assert.equal(h.store.getRecoverable(first)?.draft.text, "recoverable draft");
+      assert.equal(h.store.get(second), undefined);
+      assert.deepEqual(h.store.recoveryPage().rows.map(row => row.claudeSessionId), [first]);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("restores a retained draft through the validated fresh launch and refuses live Forget",async()=>{
     const h=await harness();try{
       await h.store.saveDraft({...composerSession(),rootId:"root",rootPath:h.spec.cwd});h.setRootAllowed(false);

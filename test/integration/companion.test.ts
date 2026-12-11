@@ -29,6 +29,25 @@ const terminalFont={fontFamily:"monospace",fontSize:14,letterSpacing:0,lineHeigh
 const settle=async()=>{for(let i=0;i<12;i++)await new Promise<void>(resolve=>setImmediate(resolve));};
 const session:ManagedSessionSnapshot={id:fixtureTarget.sessionId,claudeSessionId:fixtureTarget.claudeSessionId,rootId:"root",displayName:"Fixture",ordinalWithinRoot:1,state:"running",activity:"idle",hasUnreadResponse:false,launchedImportIds:[],launchedAddDirPaths:[],launchedRootLabel:"Fixture",launchedRootPath:"C:/fixture",launchedAt:1};
 
+/** Signals when a launch step is waiting for its test-controlled result. */
+function pauseLaunchStep<T>(name: string, result: T) {
+  let markStarted!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  const response = new Promise<T>(resolve => { release = () => resolve(result); });
+  return {
+    start: () => {
+      markStarted();
+      return response;
+    },
+    waitForStart: (launch: Promise<void>) => Promise.race([
+      started,
+      launch.then(() => assert.fail(`Launch finished before ${name} started.`))
+    ]),
+    release
+  };
+}
+
 /** Real provider/runtime, with only VS Code transport and resource/clock boundaries injected. */
 function panelHarness(selected=true,qualified=false, stopReplies?: SessionPanelProviderDependencies["stopReplies"]) {
   const fs=new CaptureFixtureFileSystem(),clock=new CaptureFixtureClock();
@@ -206,16 +225,17 @@ describe("companion activation assembly",()=>{
     }finally{ComposerRuntime.prototype.prepareLaunch=original;await h?.close();}
   });
   it("keeps the activation-local observer alive for a factory result after deactivation clears global slots",async()=>{
-    let fulfill:((pty:FakeManagedPty)=>void)|undefined;const pty=new FakeManagedPty();
-    const h=await activationHarness(true,{spawn:()=>new Promise(resolve=>{fulfill=resolve;})});
+    const pty=new FakeManagedPty();
+    const factory=pauseLaunchStep("the PTY factory",pty);
+    const h=await activationHarness(true,{spawn:factory.start});
     const original=CompanionRuntime.prototype.observeSpawn;let observed=0;
     CompanionRuntime.prototype.observeSpawn=async function(base,spec){observed++;return original.call(this,base,spec);};
     try{
-      const launching=h.api.launchController.launch({rootMode:"default"});await settle();assert.ok(fulfill);
+      const launching=h.api.launchController.launch({rootMode:"default"});await factory.waitForStart(launching);
       const closing=deactivate();await settle();h.clock.advance(2000);h.clock.fireDue();await closing;
-      fulfill(pty);await launching;assert.equal(observed,1);assert.equal(pty.terminated,true);
+      factory.release();await launching;assert.equal(observed,1);assert.equal(pty.terminated,true);
       assert.equal([...h.fs.entries.keys()].filter(p=>/companion-[a-f0-9]{32}$/.test(p)).length,1,"late resolution cannot manufacture exit");
-    }finally{CompanionRuntime.prototype.observeSpawn=original;await h.close();}
+    }finally{factory.release();CompanionRuntime.prototype.observeSpawn=original;await h.close();}
   });
   it("begins capture shutdown before manager termination for early signals",async()=>{
     const h=await activationHarness();const order:string[]=[];
@@ -462,13 +482,13 @@ describe("companion production metadata assembly",()=>{
   });
   it("keeps interleaved final executable metadata on its own spec",async()=>{
     let index=0;ComposerRuntime.prototype.prepareLaunch=async function(spec,snapshot){const composed=await original.call(this,spec,snapshot);return {...composed,executable:++index===1?"capture-a":"capture-b"};};
-    let release:((value:ClaudeCapabilities)=>void)|undefined;const calls:string[]=[];
-    const h=await metadataHarness(async executable=>{calls.push(executable);return executable==="capture-a"?new Promise(resolve=>{release=resolve;}):availableRelease("2.1.318");});
-    try{const first=h.api.launchController.launch({rootMode:"default"});await settle();assert.ok(release);
-      await h.api.launchController.launch({rootMode:"default"});release(availableRelease("2.1.317"));await first;
+    const probe=pauseLaunchStep("the fresh metadata probe",availableRelease("2.1.317"));const calls:string[]=[];
+    const h=await metadataHarness(async executable=>{calls.push(executable);return executable==="capture-a"?probe.start():availableRelease("2.1.318");});
+    try{const first=h.api.launchController.launch({rootMode:"default"});await probe.waitForStart(first);
+      await h.api.launchController.launch({rootMode:"default"});probe.release();await first;
       assert.deepEqual(calls,["capture-a","capture-b"]);assert.equal(h.ptys.spawnedSpecs.find(s=>s.executable==="capture-b")!.env.CLAUDE_WORKSPACES_CAPTURE_TOKEN,undefined);
       assert.ok(h.ptys.spawnedSpecs.find(s=>s.executable==="capture-a")!.env.CLAUDE_WORKSPACES_CAPTURE_TOKEN);
-    }finally{release?.(availableRelease("2.1.317"));await h.close();}
+    }finally{probe.release();await h.close();}
   });
   for(const options of [{empty:true},{hooks:false}])it("skips fresh metadata when capture cannot be admitted "+JSON.stringify(options),async()=>{
     let calls=0;const h=await metadataHarness(async()=>{calls++;return availableRelease("2.1.317");},options);
@@ -477,12 +497,12 @@ describe("companion production metadata assembly",()=>{
     }finally{await h.close();}
   });
   it("does not admit or spawn a session closed while its fresh probe is pending",async()=>{
-    let release:((value:ClaudeCapabilities)=>void)|undefined;
-    const h=await metadataHarness(()=>new Promise(resolve=>{release=resolve;}));
-    try{const launching=h.api.launchController.launch({rootMode:"default"});await settle();assert.ok(release);
-      await h.handlers.get("claudeWorkspaces.closeSession")!();release(availableRelease("2.1.317"));await launching;
+    const probe=pauseLaunchStep("the fresh metadata probe",availableRelease("2.1.317"));
+    const h=await metadataHarness(probe.start);
+    try{const launching=h.api.launchController.launch({rootMode:"default"});await probe.waitForStart(launching);
+      await h.handlers.get("claudeWorkspaces.closeSession")!();probe.release();await launching;
       assert.equal(h.ptys.spawnedSpecs.length,0);assert.equal([...h.fs.entries.keys()].filter(p=>/companion-[a-f0-9]{32}$/.test(p)).length,0);
-    }finally{release?.(availableRelease("2.1.317"));await h.close();}
+    }finally{probe.release();await h.close();}
   });
   it("creates a fresh production probe per final launch rather than reusing the activation cache",async()=>{
     const get=ClaudeCapabilityProbe.prototype.get,instances:ClaudeCapabilityProbe[]=[];
@@ -494,16 +514,17 @@ describe("companion production metadata assembly",()=>{
     }finally{ClaudeCapabilityProbe.prototype.get=get;await h?.close();}
   });
   it("rejects metadata if the managed generation changes while probing",async()=>{
-    let release:((value:ClaudeCapabilities)=>void)|undefined,retarget=false;
+    const probe=pauseLaunchStep("the fresh metadata probe",availableRelease("2.1.317"));
+    let retarget=false;
     const targetFor=ComposerRuntime.prototype.targetFor;
     ComposerRuntime.prototype.targetFor=function(id){const target=targetFor.call(this,id);return target&&retarget?{...target,generation:"replacement-generation"}:target;};
     let h:Awaited<ReturnType<typeof metadataHarness>>|undefined;
-    try{h=await metadataHarness(()=>new Promise(resolve=>{release=resolve;}));
-      const launching=h.api.launchController.launch({rootMode:"default"});await settle();assert.ok(release);
-      retarget=true;release(availableRelease("2.1.317"));await launching;
+    try{h=await metadataHarness(probe.start);
+      const launching=h.api.launchController.launch({rootMode:"default"});await probe.waitForStart(launching);
+      retarget=true;probe.release();await launching;
       assert.equal(h.ptys.spawnedSpecs.length,1);assert.equal(h.ptys.spawnedSpecs[0]!.env.CLAUDE_WORKSPACES_CAPTURE_TOKEN,undefined);
       assert.equal([...h.fs.entries.keys()].filter(p=>/companion-[a-f0-9]{32}$/.test(p)).length,0);
-    }finally{release?.(availableRelease("2.1.317"));ComposerRuntime.prototype.targetFor=targetFor;await h?.close();}
+    }finally{probe.release();ComposerRuntime.prototype.targetFor=targetFor;await h?.close();}
   });
 
   it("skips metadata on an unsupported actual host architecture",async()=>{

@@ -96,6 +96,37 @@ function expectSuccess(result: LaunchPlanResult): LaunchPlanSuccess {
 }
 
 describe("LaunchPlanner", () => {
+  it("includes shared folders in other sessions and keeps manual imports unique", async () => {
+    const sharedConfig = {
+      ...config(alpha.id, { [alpha.id]: [], [beta.id]: [gamma.id], [gamma.id]: [] }),
+      autoDefaultRootImport: true,
+      sharedImportRootIds: [gamma.id]
+    };
+    const launch = (explicitRoot: string) => planLaunch(
+      { rootMode: "explicit", explicitRoot }, roots, sharedConfig, undefined, {},
+      availability(roots.map(({ id }) => id))
+    );
+    assert.deepEqual(expectSuccess(await launch(beta.id)).spec.importedRoots.map(({ id }) => id), [gamma.id, alpha.id]);
+    assert.deepEqual(expectSuccess(await launch(gamma.id)).spec.importedRoots.map(({ id }) => id), [alpha.id]);
+    assert.deepEqual(expectSuccess(await launch(alpha.id)).spec.importedRoots.map(({ id }) => id), [gamma.id]);
+  });
+
+  it("includes shared folders when automatic default-folder imports are disabled", async () => {
+    const result = expectSuccess(await planLaunch(
+      { rootMode: "explicit", explicitRoot: beta.id },
+      roots,
+      {
+        ...config(alpha.id, { [alpha.id]: [], [beta.id]: [], [gamma.id]: [] }),
+        sharedImportRootIds: [gamma.id]
+      },
+      undefined,
+      {},
+      availability([alpha.id, beta.id, gamma.id])
+    ));
+
+    assert.deepEqual(result.spec.importedRoots.map(({ id }) => id), [gamma.id]);
+  });
+
   it("uses the configured default override before the first workspace root", async () => {
     // A planner that always selects roots[0] must fail this test.
     const result = expectSuccess(

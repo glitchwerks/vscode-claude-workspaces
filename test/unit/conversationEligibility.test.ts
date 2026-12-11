@@ -8,8 +8,15 @@ import * as eligibility from "../../src/sessions/conversationEligibility";
 describe("conversation eligibility", () => {
   const id = "11111111-1111-4111-8111-111111111111";
   let directory: string;
-  beforeEach(async () => { directory = await mkdtemp(path.join(tmpdir(), "claude-eligibility-")); });
-  afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
+  beforeEach(async function () {
+    this.timeout(10_000); // Windows runner fs stalls (#277)
+    directory = await mkdtemp(path.join(tmpdir(), "claude-eligibility-"));
+  });
+  afterEach(async function () {
+    this.timeout(10_000);
+    // A timed-out beforeEach leaves directory unset; avoid a rm(undefined) cascade.
+    if (directory) await rm(directory, { recursive: true, force: true });
+  });
 
   async function transcript(project: string, content: string): Promise<void> {
     const parent = path.join(directory, "projects", project);
