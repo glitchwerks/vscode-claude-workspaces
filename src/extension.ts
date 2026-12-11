@@ -585,6 +585,7 @@ export async function activateWithDependencies(
     files:{findFiles:async(root,limit)=>(await vscode.workspace.findFiles(new vscode.RelativePattern(root,"**/*"),undefined,limit)).map(uri=>uri.fsPath),
       isExcluded:(file,root)=>isComposerFileExcluded(file,root,(workspaceApi.getConfiguration?.("files",vscode.Uri.file(root)) ?? vscode.workspace.getConfiguration("files",vscode.Uri.file(root))).get<Record<string,unknown>>("exclude",{})),
       pick:async items=>(await vscode.window.showQuickPick(items,{placeHolder:"Insert a file reference from this session's folders",matchOnDescription:true}))?.path},
+    onSessionContinued:(previous,next)=>stopReplyCapture.continueLaunch(previous,next),
     onFailure:reason=>{
       logger.panelFailure("action-failed");
       if(reason==="restore")void notifications.showErrorMessage("Draft could not be restored. Its text has been retained; check that its original workspace folder is available.");

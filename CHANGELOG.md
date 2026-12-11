@@ -8,6 +8,11 @@
   automatic imports, and controls to clear imports for one folder or the entire
   workspace (#278).
 
+### Fixed
+
+- Keep automatic reply capture working for the rest of a session after Claude's
+  `/clear` starts a new conversation, instead of reporting it unavailable (#288).
+
 ## [0.13.3] - 2026-12-04
 
 ### Added
