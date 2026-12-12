@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-12
+
 ### Changed
 
 - Configure Workspace now opens a single dialog with saved selections, searchable
