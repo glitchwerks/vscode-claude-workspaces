@@ -19,15 +19,11 @@ declare function acquireVsCodeApi(): VsCodeApi;
 
 const vscode = acquireVsCodeApi();
 const documentId = crypto.randomUUID();
-const bootstrap = document.querySelector("#app")?.getAttribute("data-companion-view-id");
-const companionViewId = typeof bootstrap === "string" && bootstrap.length === 32 && /^[a-f0-9]{32}$/.test(bootstrap)
-  ? bootstrap : undefined;
 const configuration = createWorkspaceConfigurationView(document, (message) => vscode.postMessage(message));
 const renderer = createSessionRenderer({
   createComposer: createComposerView,
   document,
   documentId,
-  companionViewId,
   window: {
     HTMLElement,
     MutationObserver,

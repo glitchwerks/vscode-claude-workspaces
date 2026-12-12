@@ -1,6 +1,6 @@
 # Deterministic path Copy candidates
 
-> **Retained lexical behavior for the completed-reply panel.** Only source-span extraction, literal Copy and editable Review rules carry forward. The former stream/view lifetime protocol is superseded by the [current design](design_draft.md) and [decision](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7009882768). Existing vectors remain authored expectations. Experiments remain stopped.
+> **Retained lexical behavior for the completed-reply panel.** Only source-span extraction, literal Copy and editable Review rules carry forward. The former stream/view lifetime protocol is superseded by the [current design](design_draft.md) and [decision](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7009882768). Existing vectors remain authored expectations. Reply Capture shipped in 0.13.0 through 0.13.3; see the [package README](../README.md).
 
 * **State:** Selected through the 2026-11-08 auto-accepted R3 correction. These are exact v1 recognition rules and design vectors, not measured detector coverage.
 * **Needs retained:** full explanation context, one-click Copy for clear paths, editable Review for uncertain candidates and no filesystem lookup/expansion/normalization. [A; P]
@@ -69,7 +69,7 @@ Unquoted mixed URI/path syntax, paths whose boundaries depend on language semant
 
 ## Transfer and sources
 
-After separate implementation authorization, adapt relevant vectors to completed-reply fixtures and extraction tests. Future verification covers source slices, scalar boundaries, expected actions and byte budgets; extraction/DOM/clipboard qualification remains unrun. No verification execution is authorized while experiments and implementation remain stopped. No existing Run or shell-family module is introduced.
+The rules are implemented in `src/companion/companionContent.ts` and the vectors are authored expectations (`evidence/path-copy-cases.json`), not measured detector coverage. Installed extraction, DOM and clipboard qualification is unrun; see [#291](https://github.com/glitchwerks/vscode-claude-workspaces/issues/291). No existing Run or shell-family module is introduced.
 
 * **A:** [Author auto-accept of all six corrections](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-6721197465).
 * **P:** [Approved clear versus uncertain path behavior](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-6684329277).

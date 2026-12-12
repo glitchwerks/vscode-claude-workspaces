@@ -1,6 +1,6 @@
 # C4 preserved native evidence — Claude Code 2.1.317
 
-> **Superseded for v1, 2026-11-19.** The [completed-reply panel decision](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7009882768) replaces this live capture/provenance/view design. This body describes the historical checkpoint; its requirements and experiment gates do not govern the replacement. See the [current design](../design_draft.md). Experiments remain stopped.
+> **Superseded for v1, 2026-11-19.** The [completed-reply panel decision](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7009882768) replaces this live capture/provenance/view design. This body describes the historical checkpoint; its requirements and experiment gates do not govern the replacement. See the [current design](../design_draft.md). Superseded by the Stop-hook design; kept as a historical record. The code it describes was removed in PR #295 (issue #292). See the [package README](../../README.md).
 
 Read-only extraction on 2026-11-07. No Claude process, terminal fixture, model call or product code was run. Field shapes below are extracted from the preserved generated declarations, with comments removed; original line coordinates and full-artifact hashes identify the inspected source. The selected shapes and receipt projections needed by the contract are archived here so the design does not depend on scratch files. This archive is evidence, not an implementation or a complete third-party SDK redistribution.
 
