@@ -123,6 +123,22 @@ export class StopReplyCapture implements StopReplySource {
     return token;
   }
 
+  /**
+   * Carry one launch's private relay across a matched `/clear`. The child process keeps the environment
+   * it started with, so its token can only keep working if the binding follows the host's new identity.
+   * The previous conversation's reply and Claude session id stop being admissible.
+   */
+  continueLaunch(previous: Readonly<ManagedCaptureIdentity>, next: Readonly<ManagedCaptureIdentity>): void {
+    const binding = this.bySession.get(previous.sessionId);
+    if (this.port === undefined || binding === undefined || !matches(binding.target, previous) ||
+        next.sessionId !== previous.sessionId || next.claudeSessionId === previous.claudeSessionId ||
+        !isCanonicalUuid(next.claudeSessionId) || !matches(this.currentTarget(next.sessionId), next)) return;
+    const continued = { target: Object.freeze({ ...next }), token: binding.token, state: waiting };
+    this.bySession.set(next.sessionId, continued);
+    this.byToken.set(binding.token, continued);
+    this.changed(next.sessionId);
+  }
+
   /** Expose the current launch's last immutable receipt, including an observed capture gap. */
   stateFor(target: Readonly<ManagedCaptureIdentity>): StopReplyState | undefined {
     const binding = this.bySession.get(target.sessionId);

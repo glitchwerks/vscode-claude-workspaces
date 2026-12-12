@@ -32,6 +32,8 @@ export interface ComposerRuntimeOptions {
   readonly onPromptAccepted?:(sessionId:string)=>void;
   readonly onDraftImport?: (save: DraftImportSave, reason: DraftImportReason, sessionId: string) => void;
   readonly onFailure?:(reason:"bridge"|"restore"|"storage"|"view")=>void;
+  /** The same live launch moved to a new Claude session id (a matched /clear); `next` is already current. */
+  readonly onSessionContinued?:(previous:ComposerTarget,next:ComposerTarget)=>void;
 }
 interface NativeCaptureIntent {
   readonly target:ComposerTarget;
@@ -319,6 +321,10 @@ export class ComposerRuntime implements vscode.Disposable {
     for(const session of sessions){if(!this.generations.has(session.id))this.generations.set(session.id,randomUUID());this.known.set(session.id,session);}
     for (const { target, replacement } of retired) {
       this.catalog.invalidate(target);
+      const successor = replacement === undefined ? undefined : this.targetFor(replacement.id);
+      if (successor !== undefined) {
+        try { this.options.onSessionContinued?.(target, successor); } catch { this.failure("bridge"); }
+      }
       const destination = replacement === undefined ? undefined : this.contextFor(replacement.id);
       void this.controller.close(target).then(() => {
         if (destination !== undefined) {
