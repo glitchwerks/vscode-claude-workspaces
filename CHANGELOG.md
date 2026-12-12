@@ -10,8 +10,8 @@
 
 ### Fixed
 
-- Keep automatic reply capture working for the rest of a session after Claude's
-  `/clear` starts a new conversation, instead of reporting it unavailable (#288).
+- After `/clear`, automatic reply capture follows the new conversation instead
+  of reporting it unavailable (refs #288).
 
 ## [0.13.3] - 2026-12-04
 
