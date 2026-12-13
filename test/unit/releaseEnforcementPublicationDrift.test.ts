@@ -63,13 +63,13 @@ describe("publication preflight for recorded baseline drift", function () {
     } finally { f.remove(); }
   });
 
-  it("rejects publication when main product changed after the drifted approval", async () => {
+  it("rejects at the exact-approval lookup a merge commit whose product differs from the approval", async () => {
     const { f, main, candidate, approval } = prepare({ drift: true });
     try {
       f.git(["checkout", "-b", "moved-main", main]);
       const moved = f.commit({ "src/another.ts": "main moved after approval\n" });
       const merge = squashOnto(f, moved);
-      await assert.rejects(engine.evaluatePublication(publicationOptions(f, main, candidate, approval, merge)), /E_BASELINE_CHANGED/);
+      await assert.rejects(engine.evaluatePublication(publicationOptions(f, main, candidate, approval, merge)), /E_SCOPE_CHANGED/);
     } finally { f.remove(); }
   });
 
