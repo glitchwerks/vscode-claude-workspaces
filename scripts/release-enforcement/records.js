@@ -46,7 +46,7 @@ function validateHotfixSource(record) {
   }
 }
 function validateRecord(record) {
-  fields(record, ["schemaVersion", "id", "kind", "mode", "targetVersion", "issue", "source", "baseline", "productDigest", "changeDigest", "changes", "sourceCommits", "sourcePullRequests", "rationale"], ["candidatePullRequest", "releaseCommit", "publishedTarget", "supersedes"]);
+  fields(record, ["schemaVersion", "id", "kind", "mode", "targetVersion", "issue", "source", "baseline", "productDigest", "changeDigest", "changes", "sourceCommits", "sourcePullRequests", "rationale"], ["candidatePullRequest", "releaseCommit", "publishedTarget", "supersedes", "baselineDrift"]);
   fields(record.source, ["tag", "commit", "branch", "releaseId", "publishRunId"]);
   fields(record.baseline, ["tag", "commit", "productDigest"]);
   for (const key of ["id", "kind", "mode", "targetVersion", "productDigest", "changeDigest"]) {
@@ -90,7 +90,23 @@ function validateRecord(record) {
     paths.add(change.path);
   }
   requireValue(record.changeDigest === digest(JSON.stringify(record.changes)), "Scope fingerprint does not match exact entries");
+  validateBaselineDrift(record);
   validateHotfixSource(record);
+}
+/** Recorded main-vs-baseline drift (#303): exact changes only, stable promotions only. */
+function validateBaselineDrift(record) {
+  if (record.baselineDrift === undefined) { return; }
+  requireValue(record.kind === "promotion", "Baseline drift belongs only to stable promotion records");
+  const drift = record.baselineDrift;
+  fields(drift, ["mainProductDigest", "changes", "changeDigest"]);
+  requireValue(typeof drift.mainProductDigest === "string" && hash.test(drift.mainProductDigest) &&
+    typeof drift.changeDigest === "string" && hash.test(drift.changeDigest) && Array.isArray(drift.changes), "Malformed baseline drift");
+  for (const change of drift.changes) {
+    fields(change, ["path", "oldEntry", "newEntry"]);
+    requireValue(typeof change.path === "string" && change.path.length > 0, "Invalid baseline drift path");
+    entry(change.oldEntry); entry(change.newEntry);
+  }
+  // Path/digest agreement is enforced by validateApproval (E_BASELINE_CHANGED) against git, not here.
 }
 function validateDisposition(record) {
   fields(record, ["schemaVersion", "id", "approvalId", "kind", "pullRequest", "mergeCommit", "issue", "rationale"], ["supersedes"]);
@@ -209,10 +225,22 @@ function buildApproval(repo, input) {
   if (input.kind !== "hotfix" && input.mode === "full" && candidate.productDigest !== source.productDigest) {
     fail("E_SCOPE_CHANGED", "Full promotion must reproduce the published cutoff");
   }
-  const scope = diffScope(repo, base.commit, candidate.commit);
+  // Optional #303 drift: when main (the PR base) differs from the baseline tag, record that exact
+  // drift and measure the candidate scope from main instead of from the tag.
+  let baselineDrift; let scopeBase = base.commit;
+  if (input.kind === "promotion" && input.baseCommit !== undefined) {
+    const main = snapshot(repo, input.baseCommit);
+    const drift = diffScope(repo, base.commit, main.commit);
+    if (drift.changes.length > 0 || main.productDigest !== base.productDigest) {
+      baselineDrift = { mainProductDigest: main.productDigest, changes: drift.changes, changeDigest: drift.changeDigest };
+      scopeBase = main.commit;
+    }
+  }
+  const scope = diffScope(repo, scopeBase, candidate.commit);
   const record = { schemaVersion: 1, kind: input.kind, mode: input.mode, targetVersion: input.targetVersion,
     issue: input.issue, source: input.source, baseline: { tag: input.baselineTag, commit: base.commit, productDigest: base.productDigest },
     productDigest: candidate.productDigest, ...scope, sourceCommits: input.sourceCommits, sourcePullRequests: input.sourcePullRequests, rationale: input.rationale };
+  if (baselineDrift) { record.baselineDrift = baselineDrift; }
   if (input.candidatePullRequest !== undefined) { record.candidatePullRequest = input.candidatePullRequest; }
   if (input.supersedes !== undefined) { record.supersedes = input.supersedes; }
   if (input.kind === "historical") { record.releaseCommit = candidate.commit; record.publishedTarget = input.publishedTarget; }
@@ -222,7 +250,16 @@ function buildApproval(repo, input) {
 function validateApproval(repo, approval, base, head) {
   validateRecord(approval);
   const baseline = snapshot(repo, base);
-  if (baseline.productDigest !== approval.baseline.productDigest) { fail("E_BASELINE_CHANGED", "Main product changed; refresh approval against current stable baseline"); }
+  const drift = approval.baselineDrift;
+  if (drift) {
+    // Recorded drift (#303): main must still be exactly the recorded drifted product, and the
+    // tag-to-main difference must equal the recorded entries (checked before the candidate scope).
+    const actual = diffScope(repo, approval.baseline.commit, base);
+    if (baseline.productDigest !== drift.mainProductDigest || actual.changeDigest !== drift.changeDigest ||
+      JSON.stringify(actual.changes) !== JSON.stringify(drift.changes)) {
+      fail("E_BASELINE_CHANGED", "Main drifted from the stable baseline differently than the recorded exact drift");
+    }
+  } else if (baseline.productDigest !== approval.baseline.productDigest) { fail("E_BASELINE_CHANGED", "Main product changed; refresh approval against current stable baseline"); }
   if (resolveCommit(repo, `refs/tags/${approval.baseline.tag}`) !== approval.baseline.commit ||
     snapshot(repo, approval.baseline.commit).productDigest !== approval.baseline.productDigest) { fail("E_BASELINE_CHANGED", "Recorded baseline tag/identity has changed"); }
   const candidate = snapshot(repo, head);
