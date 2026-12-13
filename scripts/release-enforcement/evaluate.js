@@ -149,7 +149,10 @@ async function evaluatePublication({ repositoryPath: repo, tag, commit, policy, 
   assertPublishedAuthority(repo, commit, policy);
   const approval = exactApproval(policy, candidate.version, candidate.productDigest);
   if (!["promotion", "hotfix"].includes(approval.kind) || !approval.candidatePullRequest) { fail("E_APPROVAL", "Stable publication needs an approved candidate PR"); }
-  validateApproval(repo, approval, approval.baseline.commit, commit);
+  // A drifted promotion was approved against a baseline that main has since
+  // advanced past; at publication its base is main at merge (first parent).
+  const base = approval.baselineDrift ? resolveCommit(repo, `${commit}^`) : approval.baseline.commit;
+  validateApproval(repo, approval, base, commit);
   const merged = await github.pullRequest(approval.candidatePullRequest);
   const branch = approval.kind === "hotfix" ? `hotfix/${candidate.version}` : `release/${candidate.version}`;
   if (merged.state !== "closed" || merged.merged !== true || merged.mergeCommit !== candidate.commit ||
