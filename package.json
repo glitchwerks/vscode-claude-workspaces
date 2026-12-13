@@ -2,7 +2,7 @@
   "name": "vscode-claude-workspaces",
   "displayName": "Claude Workspaces",
   "description": "Manage workspace-aware Claude Code sessions across VS Code multi-root workspaces.",
-  "version": "0.12.0",
+  "version": "0.14.0",
   "publisher": "cbeaulieu-gt",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,7 @@
     "onStartupFinished"
   ],
   "vsce": {
-    "githubBranch": "prerelease/0.11.x"
+    "githubBranch": "prerelease/0.13.x"
   },
   "scripts": {
     "build": "node esbuild.js",
@@ -263,18 +263,18 @@
           ],
           "default": "right",
           "scope": "window",
-          "description": "Places the session action sidebar to the left or right of the terminal. Changes apply immediately."
+          "deprecationMessage": "The Sessions view uses a top action bar."
         },
         "claudeWorkspaces.sessionSidebarInitiallyExpanded": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Starts the session action sidebar expanded in a newly opened Sessions view. Disable to start with collapsed icon buttons."
+          "deprecationMessage": "Open Actions in the Sessions view to see session commands."
         },
         "claudeWorkspaces.sessionDetailsInitiallyExpanded": {
           "type": "boolean",
           "default": true,
-          "description": "Controls whether session launch details are expanded when the Sessions view first opens."
+          "deprecationMessage": "Open Launch details beside the active terminal."
         },
         "claudeWorkspaces.waitingSessionNotifications": {
           "type": "boolean",

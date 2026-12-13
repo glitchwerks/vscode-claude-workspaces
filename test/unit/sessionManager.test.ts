@@ -124,7 +124,8 @@ function createManager(
   ids: readonly string[] = ["session-1", "session-2", "session-3", "session-4"],
   options: Pick<
     SessionManagerDependencies,
-    "attentionChannelPath" | "isSessionViewVisible" | "schedule" | "terminationAckWarningMs" | "prepareLaunch" | "beforeTerminate"
+    "attentionChannelPath" | "isSessionViewVisible" | "schedule" | "terminationAckWarningMs" |
+    "prepareLaunch" | "beforeTerminate" | "flushSessionSignals"
   > = {}
 ): SessionManager {
   let idIndex = 0;
@@ -1110,6 +1111,40 @@ describe("SessionManager", () => {
 
     assert.equal(manager.sessions[0]?.state, "closing");
     assert.deepEqual(logger.terminationErrors, [{ sessionId: "session-1", error: terminationError }]);
+  });
+
+  it("keeps an exited session owned under both UUIDs until its final signals drain", async () => {
+    const ptyFactory = new FakeManagedPtyFactory();
+    let completeFinalDrain!: () => void;
+    const finalDrain = new Promise<void>((resolve) => { completeFinalDrain = resolve; });
+    let flushes = 0;
+    const manager = createManager(
+      ptyFactory,
+      new RecordingLogger(),
+      new RecordingNotifications(),
+      undefined,
+      { flushSessionSignals: () => ++flushes === 1 ? Promise.resolve() : finalDrain }
+    );
+    const originalId = "11111111-1111-4111-8111-111111111111";
+    const nextId = "22222222-2222-4222-8222-222222222222";
+    const session = await manager.launch(alphaSpec, { claudeSessionId: originalId });
+    assert.ok(session);
+
+    await manager.close(session.id);
+    assert.equal(manager.getClaudeSessionExit(originalId), undefined);
+    ptyFactory.ptys[0]!.emitExit({ exitCode: 0 });
+    const completion = manager.getClaudeSessionExit(originalId);
+    assert.ok(completion);
+    assert.equal(manager.sessions[0]?.state, "closing");
+
+    manager.replaceClaudeSessionId(session.id, originalId, nextId);
+    assert.equal(manager.getClaudeSessionExit(originalId), completion);
+    assert.equal(manager.getClaudeSessionExit(nextId), completion);
+    completeFinalDrain();
+    await completion;
+    assert.deepEqual(manager.sessions, []);
+    assert.equal(manager.getClaudeSessionExit(originalId), undefined);
+    assert.equal(manager.getClaudeSessionExit(nextId), undefined);
   });
 
   it("reports one delayed termination acknowledgement without writing or terminating an unrelated PTY", async () => {

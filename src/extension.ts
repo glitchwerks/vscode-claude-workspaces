@@ -1,3 +1,5 @@
+import { StopReplyCapture } from "./companion/stopReplyCapture";
+import { createStopReplyPreparation } from "./companion/stopReplyPreparation";
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import { ComposerRuntime } from "./composer/composerRuntime";
@@ -38,13 +40,8 @@ import { ConfigurationStore } from "./config/configurationStore";
 import { isComposerFileExcluded } from "./composer/composerFileExclusions";
 import {
   SetupController,
-  type WorkspaceSetupPicker,
   type WorkspaceSetupRoot
 } from "./config/setupController";
-import {
-  showSingleSelectionQuickPick,
-  withInitialSelections
-} from "./config/setupQuickPick";
 import { parseLogLevel } from "./logging/logLevel";
 import { OutputLogger } from "./logging/outputLogger";
 import { createAttentionDiagnosticCapture } from "./attention/attentionDiagnostics";
@@ -64,8 +61,12 @@ import { WorkspaceModel } from "./workspace/workspaceModel";
 import { SessionManager } from "./sessions/sessionManager";
 import type { ManagedSessionSnapshot } from "./sessions/sessionTypes";
 import { ResumableSessionStore } from "./sessions/resumableSessionStore";
-import { checkConversationEligibility } from "./sessions/conversationEligibility";
+import { checkConversationEligibility, claudeConfigDirectory } from "./sessions/conversationEligibility";
+import {
+  canonicalTranscriptDirectory, deleteSessionTranscript, resolveClaudeTranscriptDirectory, verifySessionTranscript
+} from "./sessions/sessionTranscript";
 
+let activeStopReplyCapture: StopReplyCapture | undefined;
 let activeComposerRuntime:ComposerRuntime|undefined;
 let activeSessionManager: SessionManager | undefined;
 let activeAttentionChannel: AttentionChannel | undefined;
@@ -125,7 +126,7 @@ export interface OwnedPanelProvider extends vscode.WebviewViewProvider, vscode.D
 export interface ExtensionActivationDependencies {
   readonly composerAdapter?:ManagedClaudeComposerAdapter;
   readonly createClaudeSessionId?: () => string;
-  readonly claudeCapabilities?: Pick<ClaudeCapabilityProbe, "get">;
+  readonly claudeCapabilities?: Pick<ClaudeCapabilityProbe, "get"> & Partial<Pick<ClaudeCapabilityProbe, "observedVersion">>;
   readonly now?: () => number;
   readonly commands?: ExtensionCommandsApi;
   readonly workspace?: ExtensionWorkspaceApi;
@@ -138,6 +139,7 @@ export interface ExtensionActivationDependencies {
   readonly ptyFactory?: ManagedPtyFactory;
   readonly availability?: RootAvailability;
   readonly selectRoot?: (roots: readonly WorkspaceSetupRoot[]) => Promise<string | undefined>;
+  readonly pickTranscriptDirectory?: () => Promise<string | undefined>;
   readonly notifications?: ExtensionNotificationsApi;
   readonly lifecycle?: ExtensionLifecycleApi;
   readonly executable?: () => string | undefined;
@@ -165,6 +167,7 @@ export interface ExtensionRuntimeApi extends ClaudeWorkspacesApi {
 /** Presentation boundary for launch feedback. */
 export interface ExtensionNotificationsApi {
   showWarningMessage(message: string, ...items: string[]): PromiseLike<string | undefined>;
+  showModalWarningMessage?(message: string, detail: string, action: string): PromiseLike<string | undefined>;
   showErrorMessage(message: string, ...items: string[]): PromiseLike<string | undefined>;
 }
 
@@ -203,6 +206,8 @@ export async function activateWithDependencies(
   updateLoggerLevel();
   const activityDiagnostics = createAttentionDiagnosticCapture((message) => logger.attentionDiagnostic(message));
   let sidebarProvider: SessionPanelProvider | undefined;
+  let panelRegistered!: () => void;
+  const panelReady = new Promise<void>((resolve) => { panelRegistered = resolve; });
   const terminalDiagnostics = createTerminalDiagnosticCapture((message) => {
     logger.terminalDiagnostic(message);
     sidebarProvider?.refreshTerminalDiagnostics();
@@ -210,9 +215,6 @@ export async function activateWithDependencies(
   const configurationListener = workspaceApi.onDidChangeConfiguration?.((event) => {
     if (event.affectsConfiguration("claudeWorkspaces.logLevel")) {
       updateLoggerLevel();
-    }
-    if (event.affectsConfiguration("claudeWorkspaces.sessionSidebarPosition")) {
-      sidebarProvider?.refreshSidebarPosition();
     }
   });
   const attentionChannel = await activateAttentionChannel(context, dependencies, logger);
@@ -234,7 +236,33 @@ export async function activateWithDependencies(
         logger.configurationReset(new Error(message));
         console.error(message);
       }),
-      createWorkspaceSetupPicker()
+      {
+        edit: async (roots, config, save) => {
+          await panelReady;
+          const rootsStillCurrent = (): boolean => {
+            const model = currentWorkspace();
+            return model.isEligible && model.roots.length === roots.length &&
+              roots.every(({ id }, index) => id === model.roots[index]?.id);
+          };
+          const panel = sidebarProvider;
+          if (panel === undefined || !rootsStillCurrent()) {
+            return undefined;
+          }
+          const result = panel.editWorkspaceConfiguration(roots, config, async (draft) => {
+            if (!rootsStillCurrent()) {
+              throw new Error("Workspace folders changed while editing configuration.");
+            }
+            return save(draft);
+          });
+          try {
+            await commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID);
+          } catch (error) {
+            panel.cancelWorkspaceConfiguration();
+            throw error;
+          }
+          return result;
+        }
+      }
     );
   const notifications = dependencies.notifications ?? createNotificationsApi();
   const store = new ResumableSessionStore(context.workspaceState, (message) =>
@@ -243,11 +271,21 @@ export async function activateWithDependencies(
   const now = dependencies.now ?? (() => Date.now());
   const composerStore=new ComposerStore(context.workspaceState);
   let sessionViewVisible = false;
+  let flushAttentionSignals: (() => Promise<void>) | undefined;
+  const baseFactory = dependencies.ptyFactory ?? new NodePtyFactory();
   const manager:SessionManager = new SessionManager({
     terminalDiagnostics,
-    prepareLaunch:(spec,session)=>composerRuntime?.prepareLaunch(spec,session) ?? Promise.resolve(spec),
+    prepareLaunch:async(spec,session)=>{
+      const composerSpec = await composerRuntime.prepareLaunch(spec,session);
+      const target = composerRuntime.targetFor(session.id);
+      return await prepareStopReply(composerSpec, hooksSettingsPath, target);
+    },
     beforeTerminate:()=>composerRuntime?.controller.flush() ?? Promise.resolve(),
-    ptyFactory: dependencies.ptyFactory ?? new NodePtyFactory(),
+    flushSessionSignals: (session, spec) =>
+      session.claudeSessionId !== null && hooksSettingsPath !== undefined &&
+        spec.args[0] === "--settings" && spec.args[1] === hooksSettingsPath
+        ? flushAttentionSignals?.() : undefined,
+    ptyFactory: baseFactory,
     createId: () => randomUUID(),
     now,
     logger,
@@ -390,7 +428,8 @@ export async function activateWithDependencies(
         );
       },
       (record) => activityDiagnostics.record(record),
-      () => activityDiagnostics.active
+      () => activityDiagnostics.active,
+      (id, previousId, nextId) => controller.recordSessionClear(id, previousId, nextId)
     );
     attentionSignalProcessor = processor;
     try {
@@ -399,6 +438,7 @@ export async function activateWithDependencies(
         processor,
         () => logger.attentionChannelFailure("watch")
       );
+      flushAttentionSignals = () => watcher.flush();
       attentionSignalResources = {
         dispose: () => {
           watcher.dispose();
@@ -420,6 +460,36 @@ export async function activateWithDependencies(
   const controller = new LaunchController({
     store,
     forgetComposerState:uuid=>composerRuntime.controller.forget(uuid),
+    confirmForgetSession: async (session, recoveredDirectory) => {
+      const message = `Forget “${session.displayName}” and permanently delete its local Claude transcript?`;
+      const sessionDetail = `Session ${session.claudeSessionId}. Close this session in any other window or terminal first.`;
+      const detail = recoveredDirectory === undefined
+        ? sessionDetail : `${sessionDetail}\n\nClaude configuration folder: ${recoveredDirectory}`;
+      const action = "Forget and Delete";
+      const choice = await (notifications.showModalWarningMessage?.(message, detail, action) ??
+        notifications.showWarningMessage(`${message} ${detail}`, action));
+      return choice === action;
+    },
+    pickTranscriptDirectory: dependencies.pickTranscriptDirectory ?? (async () => {
+      const [directory] = await vscode.window.showOpenDialog({
+        title: "Locate the Claude transcript",
+        openLabel: "Select Claude Config Folder",
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false
+      }) ?? [];
+      if (directory !== undefined && directory.scheme !== "file") {
+        throw new Error("The Claude configuration folder must be local.");
+      }
+      return directory?.fsPath;
+    }),
+    verifyTranscriptDirectory: async (uuid, directory) => {
+      const canonicalDirectory = await canonicalTranscriptDirectory(directory);
+      await verifySessionTranscript(uuid, canonicalDirectory);
+      return canonicalDirectory;
+    },
+    deleteTranscript: deleteSessionTranscript,
+    resolveTranscriptDirectory: resolveClaudeTranscriptDirectory,
     now,
     createClaudeSessionId: dependencies.createClaudeSessionId ?? (() => randomUUID()),
     claudeCapabilities,
@@ -454,6 +524,14 @@ export async function activateWithDependencies(
   const composerRuntime:ComposerRuntime=new ComposerRuntime({store:composerStore,adapter:composerAdapter,sessions:manager,
     documentId:()=>sidebarProvider?.composerDocumentId,emit:message=>sidebarProvider?.postComposer(message),
     getCapabilities:executable=>claudeCapabilities.get(executable),expectsReporter:id=>controller.expectsCompletionReporter(id),
+    onDraftImport: (save, reason, sessionId) => {
+      logger.composerDraftImport(save, reason, sessionId);
+      if (save !== "saved") return;
+      const launch = manager.getLaunchSpec(sessionId);
+      if (launch !== undefined) {
+        void logger.composerDraftShortcuts(sessionId, launch, context.extension?.packageJSON).catch(() => undefined);
+      }
+    },
     setFocusContext:async(focused,pickerFocused,viewFocused)=>{
       if(!viewFocused)await commands.executeCommand("setContext","claudeWorkspaces.viewFocused",false);
       await commands.executeCommand("setContext","claudeWorkspaces.composerFocused",focused);
@@ -467,11 +545,22 @@ export async function activateWithDependencies(
     files:{findFiles:async(root,limit)=>(await vscode.workspace.findFiles(new vscode.RelativePattern(root,"**/*"),undefined,limit)).map(uri=>uri.fsPath),
       isExcluded:(file,root)=>isComposerFileExcluded(file,root,(workspaceApi.getConfiguration?.("files",vscode.Uri.file(root)) ?? vscode.workspace.getConfiguration("files",vscode.Uri.file(root))).get<Record<string,unknown>>("exclude",{})),
       pick:async items=>(await vscode.window.showQuickPick(items,{placeHolder:"Insert a file reference from this session's folders",matchOnDescription:true}))?.path},
+    onSessionContinued:(previous,next)=>stopReplyCapture.continueLaunch(previous,next),
     onFailure:reason=>{
       logger.panelFailure("action-failed");
       if(reason==="restore")void notifications.showErrorMessage("Draft could not be restored. Its text has been retained; check that its original workspace folder is available.");
     }
   });
+
+  const stopReplyCapture = new StopReplyCapture(id => composerRuntime.targetFor(id));
+  const prepareStopReply = createStopReplyPreparation({
+    capture: stopReplyCapture,
+    observedVersion: executable => dependencies.panelProvider === undefined
+      ? claudeCapabilities.observedVersion?.(executable) : undefined
+  });
+
+  const sessionChanges = manager.onDidChangeSessions(() => stopReplyCapture.refresh());
+
   const composerCommand=async(action:Parameters<ComposerRuntime["command"]>[0]):Promise<void>=>{
     if(action==="focus" || action==="toggle")await commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID);
     await composerRuntime?.command(action);
@@ -483,7 +572,10 @@ export async function activateWithDependencies(
         commands.executeCommand("setContext", key, value),
       registerCommand: (commandId, handler) => commands.registerCommand(commandId, handler),
       onDidChangeWorkspaceFolders: (listener) =>
-        workspaceApi.onDidChangeWorkspaceFolders(listener)
+        workspaceApi.onDidChangeWorkspaceFolders(() => {
+          sidebarProvider?.cancelWorkspaceConfiguration();
+          return listener();
+        })
     }, {
       setup,
       currentWorkspace,
@@ -521,7 +613,10 @@ export async function activateWithDependencies(
     terminalDiagnostics.dispose();
     configurationListener?.dispose();
     attentionSignalResources?.dispose();
-    await composerRuntime.close().catch(()=>logger.panelFailure("action-failed"));
+    stopReplyCapture.dispose();
+    sessionChanges.dispose();
+    const cleanup = await Promise.allSettled([manager.terminateAll(), composerRuntime.close()]);
+    if (cleanup.some(result => result.status === "rejected")) logger.panelFailure("action-failed");
     composerStore.dispose();
     manager.dispose();
     store.dispose();
@@ -532,6 +627,7 @@ export async function activateWithDependencies(
     throw error;
   }
 
+  activeStopReplyCapture=stopReplyCapture;
   activeComposerRuntime=composerRuntime;
   activeSessionManager = manager;
   activeAttentionChannel = attentionChannel;
@@ -539,58 +635,77 @@ export async function activateWithDependencies(
   reportActiveAttentionCleanupFailure = attentionChannel === undefined
     ? undefined
     : () => logger.attentionChannelFailure("cleanup");
-  context.subscriptions.push(...result.disposables, activityDiagnostics, terminalDiagnostics, logger, manager, store, composerRuntime, composerStore);
-  if (attentionSignalResources !== undefined) {
-    context.subscriptions.push(attentionSignalResources);
+  const ownedSubscriptionsStart = context.subscriptions.length;
+  try {
+    context.subscriptions.push(sessionChanges, stopReplyCapture, ...result.disposables, activityDiagnostics, terminalDiagnostics, logger, manager, store, composerRuntime, composerStore);
+    if (attentionSignalResources !== undefined) {
+      context.subscriptions.push(attentionSignalResources);
+    }
+    if (configurationListener !== undefined) {
+      context.subscriptions.push(configurationListener);
+    }
+    const lifecycle = dependencies.lifecycle ?? createExtensionLifecycleApi();
+    context.subscriptions.push(registerEarlyShutdown(manager, lifecycle,
+      () => composerRuntime.close(),
+      () => {
+        stopReplyCapture.dispose();
+      }
+    ));
+    if (dependencies.panelProvider === undefined) {
+      const panelProvider = createSessionPanelProvider(
+        context.extensionUri,
+        manager,
+        controller,
+        store,
+        logger,
+        dependencies.terminalFont ?? readTerminalFontMetrics(),
+        attentionSignalProcessor,
+        (visible) => {
+          sessionViewVisible = visible;
+          if (visible && manager.activeSessionId !== undefined) {
+            manager.markViewed(manager.activeSessionId);
+          }
+        },
+        workspaceApi,
+        terminalDiagnostics,
+        composerRuntime,
+        composerStore,
+        stopReplyCapture
+      );
+      sidebarProvider = panelProvider;
+      context.subscriptions.push(
+        views.registerWebviewViewProvider(
+          SESSION_VIEW_ID,
+          panelProvider,
+          SESSION_VIEW_REGISTRATION_OPTIONS
+        ),
+        panelProvider
+      );
+    } else {
+      context.subscriptions.push(
+        views.registerWebviewViewProvider(
+          SESSION_VIEW_ID,
+          dependencies.panelProvider,
+          SESSION_VIEW_REGISTRATION_OPTIONS
+        ),
+        dependencies.panelProvider
+      );
+    }
+    panelRegistered();
+    return { ...result.api, launchController: controller, resumableSessions: store };
+  } catch (error) {
+    await deactivate().catch(() => logger.panelFailure("action-failed"));
+    sidebarProvider?.dispose();
+    for (const subscription of context.subscriptions.splice(ownedSubscriptionsStart)) {
+      try { subscription.dispose(); } catch { /* Preserve the original activation failure. */ }
+    }
+    throw error;
   }
-  if (configurationListener !== undefined) {
-    context.subscriptions.push(configurationListener);
-  }
-  const lifecycle = dependencies.lifecycle ?? createExtensionLifecycleApi();
-  context.subscriptions.push(registerEarlyShutdown(manager, lifecycle,()=>composerRuntime!.close()));
-  if (dependencies.panelProvider === undefined) {
-    const panelProvider = createSessionPanelProvider(
-      context.extensionUri,
-      manager,
-      controller,
-      store,
-      logger,
-      dependencies.terminalFont ?? readTerminalFontMetrics(),
-      attentionSignalProcessor,
-      (visible) => {
-        sessionViewVisible = visible;
-        if (visible && manager.activeSessionId !== undefined) {
-          manager.markViewed(manager.activeSessionId);
-        }
-      },
-      workspaceApi,
-      terminalDiagnostics,
-      composerRuntime,
-      composerStore
-    );
-    sidebarProvider = panelProvider;
-    context.subscriptions.push(
-      views.registerWebviewViewProvider(
-        SESSION_VIEW_ID,
-        panelProvider,
-        SESSION_VIEW_REGISTRATION_OPTIONS
-      ),
-      panelProvider
-    );
-  } else {
-    context.subscriptions.push(
-      views.registerWebviewViewProvider(
-        SESSION_VIEW_ID,
-        dependencies.panelProvider,
-        SESSION_VIEW_REGISTRATION_OPTIONS
-      ),
-      dependencies.panelProvider
-    );
-  }
-  return { ...result.api, launchController: controller, resumableSessions: store };
 }
 
 export async function deactivate(): Promise<void> {
+  activeStopReplyCapture?.dispose();
+  activeStopReplyCapture = undefined;
   const composer=activeComposerRuntime;
   activeComposerRuntime=undefined;
   const manager = activeSessionManager;
@@ -603,7 +718,7 @@ export async function deactivate(): Promise<void> {
   reportActiveAttentionCleanupFailure = undefined;
   try {
     const terminating=manager?.terminateAll();
-    try{await composer?.close();}finally{await terminating;}
+    try { await composer?.close(); } finally { await terminating; }
   } finally {
     attentionSignalResources?.dispose();
     await attentionChannel?.close().catch(() => reportCleanupFailure?.());
@@ -720,9 +835,11 @@ function createSessionPanelProvider(
   workspaceApi: ExtensionWorkspaceApi,
   terminalDiagnostics: TerminalDiagnosticCapture,
   composerRuntime:ComposerRuntime,
-  composerStore:ComposerStore
+  composerStore:ComposerStore,
+  stopReplyCapture: StopReplyCapture
 ): SessionPanelProvider {
   return new SessionPanelProvider({
+    stopReplies: {source: stopReplyCapture, targetFor: id => composerRuntime.targetFor(id)},
     terminalDiagnostics,
     composer:{store:composerStore,handle:message=>composerRuntime.handle(message),ready:()=>composerRuntime.documentReady(),
       viewDisposed:()=>{void composerRuntime.documentDisposed().catch(()=>logger.panelFailure("action-failed"));}},
@@ -730,14 +847,9 @@ function createSessionPanelProvider(
     sessions: manager,
     resumableSessions: store,
     checkConversationEligibility,
+    checkAlternateTranscript: async (id, directory) => directory === claudeConfigDirectory()
+      ? "absent" : await checkConversationEligibility(id, directory),
     terminalFont,
-    getSidebarPosition: () => workspaceApi.getConfiguration?.("claudeWorkspaces")
-      .get<unknown>("sessionSidebarPosition", "right"),
-    getSidebarInitiallyExpanded: () => workspaceApi.getConfiguration?.("claudeWorkspaces")
-      .get<unknown>("sessionSidebarInitiallyExpanded", true),
-    sessionDetailsInitiallyExpanded: vscode.workspace
-      .getConfiguration("claudeWorkspaces")
-      .get<boolean>("sessionDetailsInitiallyExpanded", true),
     onDidChangeVisibility,
     reportTerminalFocus: (result) => logger.attentionTerminalFocus(
       result.phase, result.documentHasFocus, result.terminalHasFocus
@@ -756,6 +868,7 @@ function createSessionPanelProvider(
       newInFolder: () => controller.newInFolder(),
       resumeSession: (id) => controller.resumeSession(id),
       forgetSession: (id) => composerRuntime.forget(id),
+      forgetDraft: (id) => composerRuntime.forgetDraft(id),
       closeSession: (id) => manager.close(id),
       restartFresh: (id) => controller.restartFresh(id),
       previousSession: () => manager.activatePrevious(),
@@ -780,90 +893,9 @@ function readTerminalFontMetrics(): TerminalFontMetrics {
   });
 }
 
-/** Minimal VS Code QuickPick boundary used by workspace setup. */
-export interface WorkspaceSetupQuickInputApi {
-  showQuickPick(
-    items: readonly SetupQuickPickItem[],
-    options: vscode.QuickPickOptions & { readonly canPickMany: true }
-  ): Thenable<readonly SetupQuickPickItem[] | undefined>;
-  createQuickPick(): vscode.QuickPick<SetupQuickPickItem>;
-}
-
-/** Creates the VS Code QuickPick sequence used to configure workspace access. */
-export function createWorkspaceSetupPicker(
-  quickInput: WorkspaceSetupQuickInputApi = createWorkspaceSetupQuickInputApi()
-): WorkspaceSetupPicker {
-  return {
-    async chooseDefaultRootImport(initialSelection): Promise<boolean | undefined> {
-      const items: SetupQuickPickItem[] = [
-        { label: "Automatically include the default root", autoDefaultRootImport: true,
-          description: "Add the effective default folder to sessions started in other folders" },
-        { label: "Use only selected imports", autoDefaultRootImport: false,
-          description: "Include only the folders explicitly selected below" }
-      ];
-      const selected = await showSingleSelectionQuickPick(
-        quickInput.createQuickPick(), items,
-        items.find(item => item.autoDefaultRootImport === initialSelection),
-        "Include the default workspace root in sessions from other folders?"
-      );
-      return selected?.autoDefaultRootImport;
-    },
-    async chooseDefaultRoot(
-      roots,
-      initialSelection
-    ): Promise<string | null | undefined> {
-      const defaultItem: SetupQuickPickItem = {
-        label: "Use the first workspace folder",
-        description: roots[0]?.label,
-        useFirstWorkspaceRoot: true
-      };
-      const rootItems = roots.map(toQuickPickItem);
-      const items = [defaultItem, ...rootItems];
-      const initialItem = initialSelection === null
-        ? defaultItem
-        : rootItems.find(({ rootId }) => rootId === initialSelection);
-      const selected = await showSingleSelectionQuickPick(
-        quickInput.createQuickPick(),
-        items,
-        initialItem,
-        "Choose the default root for new Claude sessions"
-      );
-      if (selected === undefined) {
-        return undefined;
-      }
-      return selected.useFirstWorkspaceRoot ? null : selected.rootId;
-    },
-
-    async chooseImports(
-      source: WorkspaceSetupRoot,
-      targets: readonly WorkspaceSetupRoot[],
-      initialSelection: readonly string[]
-    ): Promise<readonly string[] | undefined> {
-      const selected = await quickInput.showQuickPick(
-        withInitialSelections(targets.map(toQuickPickItem), initialSelection),
-        {
-          canPickMany: true,
-          placeHolder: `Choose roots that ${source.label} may import`
-        }
-      );
-      return selected?.flatMap(({ rootId }) => (rootId === undefined ? [] : [rootId]));
-    }
-  };
-}
-
-/** Adapts the VS Code window API to the setup picker's narrow input boundary. */
-function createWorkspaceSetupQuickInputApi(): WorkspaceSetupQuickInputApi {
-  return {
-    showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
-    createQuickPick: () => vscode.window.createQuickPick<SetupQuickPickItem>()
-  };
-}
-
-/** Represents one root or safe-default option displayed by a setup QuickPick. */
+/** Represents one root option displayed by the explicit-folder QuickPick. */
 interface SetupQuickPickItem extends vscode.QuickPickItem {
-  readonly autoDefaultRootImport?: boolean;
   readonly rootId?: string;
-  readonly useFirstWorkspaceRoot?: true;
 }
 
 /** Converts a workspace root into a labeled setup QuickPick item. */
@@ -880,6 +912,9 @@ function toQuickPickItem(root: WorkspaceSetupRoot): SetupQuickPickItem {
 function createNotificationsApi(): ExtensionNotificationsApi {
   return {
     showWarningMessage: (message, ...items) => vscode.window.showWarningMessage(message, ...items),
+    showModalWarningMessage: (message, detail, action) => vscode.window.showWarningMessage(
+      message, { modal: true, detail }, action
+    ),
     showErrorMessage: (message, ...items) => vscode.window.showErrorMessage(message, ...items)
   };
 }
@@ -909,7 +944,8 @@ function createRootAvailability(): RootAvailability {
 function registerEarlyShutdown(
   manager: SessionManager,
   lifecycle: ExtensionLifecycleApi,
-  flushComposer:()=>Promise<void>
+  flushComposer:()=>Promise<void>,
+  beginCaptureShutdown:()=>void
 ): DisposableLike {
   let terminatingSignal: HostTerminationSignal | undefined;
   return lifecycle.onTerminationSignal((signal) => {
@@ -927,6 +963,7 @@ function registerEarlyShutdown(
       lifecycle.reemit(signal);
     };
     const timeout = lifecycle.schedule(resumeTermination, EARLY_SHUTDOWN_TIMEOUT_MS);
+    beginCaptureShutdown();
     const terminating=manager.terminateAll();
     void Promise.all([terminating,flushComposer()]).then(resumeTermination,resumeTermination);
   });

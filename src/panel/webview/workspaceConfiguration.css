@@ -1,0 +1,233 @@
+.workspace-configuration {
+  inline-size: min(880px, calc(100% - 24px));
+  max-block-size: calc(100% - 20px);
+  padding: 0;
+  overflow: hidden;
+  color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+  background: var(--vscode-editorWidget-background, var(--vscode-panel-background));
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+  border-radius: 6px;
+  box-shadow: 0 8px 28px var(--vscode-widget-shadow, #0006);
+  font-size: var(--vscode-font-size, 13px);
+}
+
+.workspace-configuration::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+
+.workspace-configuration form {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 22px);
+}
+
+.workspace-configuration header,
+.workspace-configuration footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+}
+
+.workspace-configuration header {
+  justify-content: space-between;
+  border-block-end: 1px solid var(--vscode-panel-border);
+}
+
+.workspace-configuration footer {
+  justify-content: flex-end;
+  border-block-start: 1px solid var(--vscode-panel-border);
+}
+
+.workspace-configuration footer p {
+  margin: 0 auto 0 0;
+  color: var(--vscode-errorForeground);
+}
+
+.workspace-configuration h2,
+.workspace-configuration h3,
+.workspace-configuration p {
+  margin: 0;
+}
+
+.workspace-configuration h2 {
+  font-size: 1.25em;
+}
+
+.workspace-configuration h3 {
+  font-size: 1em;
+}
+
+.workspace-configuration-body {
+  min-block-size: 0;
+  padding: 12px 14px;
+  overflow: auto;
+}
+
+.workspace-configuration-defaults {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--vscode-panel-border);
+}
+
+.workspace-configuration label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-configuration label[hidden] {
+  display: none;
+}
+
+.workspace-configuration select,
+.workspace-configuration input[type="search"] {
+  min-inline-size: 0;
+  padding: 4px 7px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 3px;
+  font: inherit;
+}
+
+.workspace-configuration select {
+  max-inline-size: min(34vw, 260px);
+}
+
+.workspace-configuration input[type="search"] {
+  inline-size: 100%;
+  margin-block: 6px;
+}
+
+.workspace-configuration input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  accent-color: var(--vscode-button-background);
+}
+
+.workspace-configuration :focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.workspace-configuration-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 14px;
+  padding-block-start: 12px;
+}
+
+.workspace-configuration-columns section {
+  min-inline-size: 0;
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--vscode-panel-border);
+}
+
+.workspace-configuration summary {
+  padding: 3px 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.workspace-configuration-columns > details > summary {
+  font-weight: 600;
+}
+
+.workspace-configuration small,
+.workspace-configuration summary span,
+.workspace-configuration-columns p {
+  color: var(--vscode-descriptionForeground);
+}
+
+.workspace-configuration-checklist,
+.workspace-configuration-session-list {
+  max-block-size: 308px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.workspace-configuration-checklist {
+  max-block-size: 160px;
+  padding: 4px 7px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 3px;
+}
+
+.workspace-configuration-checklist label {
+  min-block-size: 23px;
+}
+
+.workspace-configuration-session-list details {
+  position: relative;
+  padding: 5px 5px 5px 2px;
+  border-block-end: 1px solid var(--vscode-panel-border);
+}
+
+.workspace-configuration-session-list details[open] summary {
+  padding-inline-end: 94px;
+}
+
+.workspace-configuration-session-list summary span {
+  display: block;
+  margin-inline-start: 14px;
+  font-size: .9em;
+}
+
+.workspace-configuration-session-list [data-action="clear-imports"] {
+  position: absolute;
+  inset: 4px 5px auto auto;
+  padding: 2px 4px;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  border-color: transparent;
+}
+
+.workspace-configuration button {
+  padding: 4px 9px;
+  cursor: pointer;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  border: 1px solid var(--vscode-button-border, var(--vscode-panel-border));
+  border-radius: 3px;
+  font: inherit;
+}
+
+.workspace-configuration button:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.workspace-configuration button:disabled {
+  cursor: default;
+  opacity: .6;
+}
+
+.workspace-configuration [data-action="clear-all-imports"] {
+  margin-block: 6px 2px;
+}
+
+.workspace-configuration button[type="submit"] {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+
+.workspace-configuration button[type="submit"]:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground);
+}
+
+@media (max-width: 600px) {
+  .workspace-configuration-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-configuration-columns section {
+    padding: 10px 0 0;
+    border: 0;
+    border-block-start: 1px solid var(--vscode-panel-border);
+  }
+}

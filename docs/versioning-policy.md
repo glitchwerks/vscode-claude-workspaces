@@ -9,26 +9,38 @@ Current stable version: `0.12.0`, published from `v0.11.3` (#217).
 The [publication receipt](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185)
 records the exact source and matching Marketplace/GitHub package bytes.
 
-Latest published testing prerelease: `0.11.3`
-([release](https://github.com/glitchwerks/vscode-claude-workspaces/releases/tag/v0.11.3); #145; #183).
+Stable candidate version: `0.14.0` (prepared candidate; not published; #300).
+It is a full product-snapshot promotion of published `v0.13.4`
+(annotated tag; peeled commit `7888e90236e82eeb8ace92d46fbea7356c4b2710`,
+branch `prerelease/0.13.x`, GitHub Release 479889492, Publish run 49033236151).
+Main-owned publication and guard authority is retained unchanged. The stable
+baseline is `v0.12.0`. A separate policy PR must approve the exact candidate
+before stable admission; publication of stable 0.14.0 is a separate maintainer
+decision and has not happened.
+
+Latest published testing prerelease: `0.13.4`
+([release](https://github.com/glitchwerks/vscode-claude-workspaces/releases/tag/v0.13.4); #297; #300).
 
 Active development pre-release line: `0.13.x` (#220), on
-`prerelease/0.13.x`. This is the next development line; no 0.13.x release is
-published. Main retains its stable package while 0.13.0 is initialized on the
-registered feature route. The copying companion (#215) is the primary feature.
-Run, Run again, C2 and direct companion answers remain deferred.
+`prerelease/0.13.x`. Preparing the 0.14.0 candidate does not retire that line,
+register a subsequent line or change published stable 0.12.0. The copying
+companion (#215) is the primary feature of the promoted snapshot. Run, Run again,
+C2 and direct companion answers remain deferred.
 
 The validated 0.12.0 stable source is `c9ee964a671d29bf7e074fb3a41a5bb866cc91b1`;
 the preceding published `v0.11.3` snapshot is
 `ef5fd48f4b676881a8730afbf8e583e70565ca11` ([#217](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217)).
 Package preparation statements about 0.12.0 being unpublished are historical;
-the publication receipt supersedes them. Future stable 0.14.0 requires a
-validated published 0.13.x snapshot and separate promotion/publication approval.
+the publication receipt supersedes them. Stable 0.14.0 requires the validated
+published `v0.13.4` snapshot and separate promotion/publication approval (#300).
 
 Physical keyboard/layout/native queue acceptance (#145), original typing and
 rendering failures (#180, #56), and broader activity/notification qualification
-and the recurring macOS watcher concern (#158, #183) remain open. Preparation
-does not waive or close them; record their current release disposition in #215.
+and the recurring macOS watcher concern (#158, #183), plus the `/clear` reply
+capture follow-up (#288), remain open. Preparation does not waive or close them;
+their current release disposition is recorded in
+[#215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7662908807)
+(#300).
 
 Published 0.11.0 provenance: immutable `v0.11.0` at
 `dd3cd09f03fff5bfbeefde904d862a00eba848dc`, GitHub Release 429230332 and

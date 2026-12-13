@@ -35,11 +35,22 @@ the extension host’s PATH or configured with `claudeWorkspaces.claudeExecutabl
 ## Configuration
 
 Claude Workspaces stores its configuration in VS Code's workspace-local extension
-state; it never writes to the `.code-workspace` file. On first use, and whenever
-the ordered workspace folder set changes, it prompts for an optional default root,
-automatic default-root imports, and directed cross-root imports. Dismissing the
-prompt keeps the first workspace folder as the effective default and disables
-every cross-root import.
+state, separate from the `.code-workspace` file. The setup dialog opens on first
+use. If you cancel initial setup, sessions use the first available workspace
+folder by default and cross-folder imports are disabled.
+
+After setup, Claude Workspaces uses the current folder list as folders are added,
+removed, or reordered. These folder changes never reopen setup on their own
+(this is intentional). Open **Configure Workspace…** to review or change saved
+rules. **Cancel** discards edits to an existing configuration. An interrupted
+setup from an earlier version may prompt you to confirm its suggested automatic
+default-folder import. If you dismiss that confirmation it is asked again after the
+window reloads.
+
+Hiding the Claude Workspaces panel keeps an open configuration editor
+and its unsaved draft; the editor is restored when the panel is shown again. A
+session launch requested while the editor is open waits (queued) until you save or
+cancel the editor, then proceeds.
 
 For Claude Code installations that support UUID-backed sessions, the same
 workspace-local extension state stores resumable-session metadata: the Claude
@@ -51,22 +62,13 @@ transcript contents.
 executable path or command. Leave it unset to use `claude` from the extension
 host's `PATH`.
 
-`claudeWorkspaces.sessionSidebarPosition` places the action sidebar on the
-`left` or `right` of the terminal (default: `right`). Changing it moves the
-sidebar immediately and preserves its collapsed state and running sessions.
-Actions stay at the top; resumable sessions appear below and scroll independently.
-Collapsed buttons show their full action names on hover.
-
-`claudeWorkspaces.sessionSidebarInitiallyExpanded` defaults to `true`. Set it
-to `false` to start with icon buttons in a new window or newly opened Sessions
-view. The sidebar toggle controls the current view; changing this preference
-does not override that choice until a new view opens.
-
-`claudeWorkspaces.sessionDetailsInitiallyExpanded` controls whether the session
-details bar starts expanded and defaults to `true`. The bar shows the launch
-root and the exact `--add-dir` paths supplied when the active session launched.
-The launch root is the directory where the session started, not a live tracker
-of later `cd` commands; collapsing the bar does not change the running session.
+Use VS Code's Panel Position controls to move the Sessions view between the
+bottom and either side. Live tabs share a row with the header actions.
+**Sessions** appears when the live tabs cannot all fit and lists every live
+session. The active tab stays in the header when there is room for it.
+**Launch details** opens a popup with the active session's startup directory
+and exact `--add-dir` paths. The former sidebar preferences and launch-details startup
+expansion preference are deprecated.
 
 ### Waiting-session notifications
 
@@ -127,6 +129,28 @@ are disabled, no activity metadata is available. Anthropic documents that a
 remote rollout refusal cannot be enabled by a local setting in its
 [mod availability troubleshooting guide](https://code.claude.com/docs/en/plugins/mods/troubleshoot#check-whether-mods-can-load).
 
+**Managed Claude Code.** Claude Code can load `workspaces-attention` as an
+inline plugin while its built-in guard skips `classic.SessionStart` and
+`classic.SubagentStart`. Check the plugin’s Details in `/plugin` for the
+skipped events and `/status` for the settings sources in the affected session.
+[Skipped hooks](https://code.claude.com/docs/en/plugins/mods/admin#know-which-hooks-of-a-users-mod-dont-run) ·
+[Managed settings sources](https://code.claude.com/docs/en/managed-settings#read-the-source-in-status)
+
+- When `classic.SubagentStart` is skipped, the panel lacks the start signal
+  needed to count those background agents or match their completions. The
+  input-wait notification can still work if Claude Code admits its separate
+  notification hook.
+- A fresh process can start the Prompt Editor’s native bridge through
+  `session.start`. Within a running Claude process, refreshing the bridge for
+  the same conversation ID depends on `classic.SessionStart`. If `/clear` or
+  `/resume` changes the ID, use the terminal or start a fresh managed process by
+  launching or resuming from Claude Workspaces.
+  [Claude Code session hooks](https://code.claude.com/docs/en/plugins/mods/reference#session)
+
+If your organization needs these hooks, ask its Claude Code administrator
+whether they can review the plugin for an organization-owned deployment.
+[Organization-owned mods](https://code.claude.com/docs/en/plugins/mods/admin#install-your-organizations-mods-and-set-the-order)
+
 Session tabs show the number of active Claude subagents alongside the working marker.
 A parent waiting for input can still show active agents; its waiting state does not
 mean those agents have finished. Background shell jobs remain separate.
@@ -169,16 +193,15 @@ failure; `Notification` ignores hook stderr. See the
 
 ## Commands and sessions
 
-The Claude Workspaces panel and Command Palette provide New Session, New in
-Folder, Close Session, Restart Fresh, Previous/Next Session, and Configure
-Workspace. Sessions are owned only by this extension: closing or deactivating
-the extension terminates its managed Claude processes without changing VS Code
-terminals or externally launched Claude processes. Saved conversations appear in
-the panel's separate **Resume sessions** list after their live process closes.
-Opening and closing a session without sending a prompt does not create a saved
-conversation, so it stays out of the list.
-Retry and Restart Fresh always resolve the current workspace configuration before
-launching.
+Use **New Session** or open **Actions** for New in Folder, Rename Session,
+Close Session, Restart Fresh, Previous Session, Next Session, and Resume Session.
+**Configure** opens the workspace configuration flow. The corresponding
+commands are available from the Command Palette.
+
+Closing a managed session terminates its Claude process. Conversations appear
+in the resume list once their process closes. Opening and closing a session
+without sending a prompt does not create a saved conversation. Retry and
+Restart Fresh resolve the current workspace configuration before launching.
 
 Run **Claude Workspaces: Show Claude Workspaces** from the Command Palette to
 reveal the panel and focus its Sessions view. The command has no default
@@ -192,22 +215,25 @@ is focused. Renames are saved for UUID-backed sessions and reused when those
 sessions resume. Restart Fresh creates a separate new session with the normal
 generated name.
 
-Choose a saved entry under **Resume sessions** to reopen it in its original
-workspace root. Before launching, Claude Workspaces verifies that the root is
-still present at the exact saved path and resolves the current executable,
-cross-root imports, and filesystem availability. A UUID already represented by
-a live managed session is hidden from the resume list and cannot be launched a
-second time.
+Open **Actions → Resume Session…** to reopen a saved conversation in its original
+workspace root. Search by session name, folder label, or full launch path. The
+search stays visible while the results scroll. Rows show the session name, full
+launch path, and **Last opened** time, with the most recently opened session
+first. Hover over the time to see its exact timestamp in your local timezone.
 
-Each entry shows its full Claude session ID and a relative **Last opened** time
-beneath its name, so similarly named or older conversations remain
-distinguishable. The relative value refreshes while the panel stays open; hover
-the entry to see the exact launch time in your local timezone.
+Select a row to resume. Claude Workspaces checks the recorded root and resolves
+the current executable, imports, and filesystem availability. The list hides
+conversations that already have a live session.
 
-Right-click an entry under **Resume sessions** and choose **Forget Session**
-to remove its saved metadata. With the entry focused, `Shift+F10` or the Menu
-key opens the same menu. Forgetting removes the entry from this workspace’s
-resume list; it does not delete Claude transcripts or stop another session.
+Click the row’s **×** and confirm **Forget and Delete** to permanently delete
+its local Claude transcript and remove the saved entry, editor draft, and recent
+prompts. Close the session in any other window or terminal before confirming.
+An interrupted cleanup stays in the list as **Finish forgetting** so you can retry.
+A transcript stored in a previous Claude profile can still be forgotten from
+the list. If Claude Workspaces asks you to locate the transcript, choose the
+Claude configuration folder that contains it. Verify the folder shown in the
+confirmation before choosing **Forget and Delete**. If the folder is temporarily
+unavailable, reconnect it and retry.
 
 **Forget Session** is also available from failed-resume notifications. If the
 saved root is missing or has changed, the notification also offers **Start New**
@@ -219,25 +245,29 @@ HTTP and HTTPS links in session output can be opened through VS Code with
 Ctrl+click on Windows/Linux or Cmd+click on macOS. A regular click remains
 available for terminal text selection.
 
-Use **Configure Workspace…** to select an optional default root, choose whether
-other folders automatically include it, and select directed cross-root imports.
-**Automatically include the default root** is enabled for newly configured
-workspaces. **Use only selected imports** disables that convenience default;
-explicitly selected imports still apply. Existing saved configurations migrate
-with automatic imports disabled and their directed imports preserved.
+Open **Configure Workspace…** from the Claude Workspaces panel or the Command
+Palette. The dialog shows your saved default folder and imports in one place.
 
-Automatic imports follow the current effective default root, including the
-first available folder when the configured override is unavailable. Sessions
-started in that root do not import themselves, and explicitly selecting the
-default root does not add it twice. The automatic policy is stored separately
-from directed imports, so switching it off leaves those selections intact.
+- **Default folder** selects a specific folder or uses the first available
+  workspace folder. **Automatically include the default folder** shares that
+  folder with sessions started in the other folders. When the configured default
+  is unavailable, the rule follows the first available folder.
+- **Include in every other folder** is a searchable checklist. If you check
+  `docs`, sessions started in any other workspace folder import `docs`
+  automatically, including folders you add later.
+- **Session imports** shows each session folder's automatic and manual import
+  counts. Expand a folder and toggle individual imports to edit its manual
+  selections. An import that is both automatic and manual stays selected if you
+  turn off the automatic rule.
+- **Clear imports** clears the expanded folder's manual selections. Automatic
+  imports follow the settings above. **Clear all folders’ imports** clears every
+  manual selection, every shared-folder selection, and the automatic default
+  rule. Your default folder selection is preserved.
 
-Reopening the command highlights the saved default root and automatic-import
-option and checks each saved import that is still part of the workspace, so you
-can adjust the current configuration instead of rebuilding it. Cancelling any picker keeps
-the previously saved configuration unchanged. A launch starts Claude in its
-selected root and passes each enabled available import as a separate `--add-dir`
-argument.
+Choose **Save changes** to apply the draft or **Cancel** to discard it. Existing
+saved configurations retain their defaults and manual selections. Each launch
+adds one `--add-dir` argument per available import, skipping the session folder
+itself and combining duplicate selections.
 
 ## Prompt composer
 
@@ -245,9 +275,13 @@ The 0.12.0 candidate includes the embedded prompt editor below the active termin
 and the fixes published in 0.11.3 (PR #213).
 Physical keyboard, layout, and native queue-display acceptance remain open under
 [#145](https://github.com/glitchwerks/vscode-claude-workspaces/issues/145).
-Drag its divider to resize it; the normal split is remembered for this workspace.
-Expand temporarily gives writing more space. Hide and Show prompt editor preserve
-text and move focus between the editor and terminal. Showing or expanding an
+Open **Prompt editor** on the left of the bottom bar. **Reply capture** on the
+right uses the same pane. Select the active control again to close it. Drag the
+divider to resize the pane. Both dock positions use the workspace's saved size.
+**Expand** temporarily gives the prompt editor more room. **Hide** returns focus
+to the terminal.
+
+Showing or expanding an
 empty editor moves the current Claude prompt into it on supported sessions:
 the editor saves the captured text before clearing the matching native source.
 Moving the caret or selecting the imported text keeps the transfer valid; changing
@@ -255,6 +289,9 @@ the text still cancels pending clear preparation.
 Existing editor drafts are preserved. If native text changes or clearing is
 unavailable, the editor keeps the imported copy and asks you to review the terminal.
 A failed save keeps Claude’s source intact. This transfer never submits a prompt.
+If Claude exposes a paste marker such as `[Pasted text #1 +3 lines]`, the
+transfer keeps the original in Claude. Paste the original text directly into
+Prompt Editor when you need to edit it there.
 
 The divider follows pointer movement continuously and saves its final position
 when released. Late save replies cannot move a newer drag backward. Arrow keys
@@ -267,6 +304,10 @@ VS Code's Keyboard Shortcuts editor filtered to composer commands; bindings can
 be changed there, including chords. Picker input and IME composition must finish
 before sending. Direct terminal input remains available.
 
+Typing restarts a one-second autosave timer, so ordinary draft persistence waits
+for an idle pause. Switching sessions, hiding the editor, closing or sending
+flushes pending changes; importing native input still saves before clearing it.
+
 Each UUID-backed Claude session keeps its unsent text and selection in
 workspace-local extension storage, separately from Claude's transcripts. Tab
 switches, normal closes and restart/resume restore the last successfully saved
@@ -274,9 +315,14 @@ draft. **Saved** means storage acknowledged the write. Failed or oversized draft
 remain visible, but are not promised after restarting VS Code; the durable limit
 is 1 MiB of UTF-8 text. Closing retains drafts. **Forget Session** removes the
 session's saved metadata, draft and recent prompts. Saved drafts without an
-eligible conversation appear under **Saved drafts**: **Restore draft** opens a
-fresh session at the original, still-valid root and transfers the draft without
-sending it. A changed or missing root leaves the source text intact.
+eligible conversation appear under **Actions → Restore Draft…**.
+**Restore draft** opens a fresh session at the original, still-valid root and
+transfers the draft into the prompt editor for review. A changed or missing root leaves the source text intact.
+
+When `/clear` starts a new conversation in the same tab, the editor copies
+unsent text and selection into the new draft if it is untouched. The earlier
+conversation keeps its original draft as a backup. Use
+**Actions → Restore Draft…** if that conversation is no longer eligible to resume.
 
 Automatic sending requires a local Windows host, UUID-backed session, admitted
 native hooks, and Claude CLI **2.1.299 or later**. Existing terminal/activity support
@@ -300,8 +346,9 @@ from the unchanged draft; raw HTML, executable links and image loading are disab
 Typing a slash at a word boundary anywhere outside Markdown code offers matching
 native invocations, including later lines. Highlighting and suggestions do not
 change Claude’s native command-execution rules.
-Typing `@` at a file-reference position opens the workspace-file picker; the **@ File**
-button opens the same picker. Choosing a file replaces the marker or selected draft text.
+Typing `@` at a file-reference position opens an inline workspace-file search
+that accepts typing while results load. The **@ File** button opens the VS Code
+file picker. Choosing a file replaces the marker or selected draft text.
 Tab or Enter accepts a selected suggestion; Enter otherwise inserts a newline.
 Tab without a selected suggestion indents the draft; Shift+Tab removes indentation.
 Press Escape, then Tab to move focus out of the editor. Sending is
@@ -341,15 +388,53 @@ configured Claude executable advertises both `--session-id` and `--resume`;
 if either flag is unavailable, or if the capability probe errors or times out,
 new sessions still launch normally but do not create resumable metadata.
 
-Claude owns transcript storage, retention, and cleanup. Claude Workspaces neither
-inspects nor deletes those transcript files, so saved metadata can outlive the
-Claude transcript it identifies. See Claude Code's
+Claude owns transcript storage and automatic retention, so saved metadata can
+outlive the transcript it identifies. Claude Workspaces checks transcripts for
+resumability and deletes the selected transcript after you confirm
+**Forget and Delete**. See Claude Code's
 [session documentation](https://code.claude.com/docs/en/sessions) for the
 transcript lifecycle.
 
 Workspace-level `CLAUDE.md` configuration remains future scope. The
 composer can browse the live session’s effective skills and command catalog; it
 does not configure workspace-level shared skill discovery.
+
+### Copy from a Claude reply
+
+In eligible new and resumed managed sessions, the existing Stop command hook
+relays the last assistant message to the copy panel. Choose **Reply capture**
+on the right of the bottom bar. The panel labels the reply **Last captured reply**.
+New text arrives in the selected session's reply pane.
+
+1. Choose **Copy** beside a command or a clear path.
+2. For **Review**, edit the candidate and choose **Copy** to use your edited text.
+   **Cancel** leaves the clipboard as it was. After Copy is submitted, **Close**
+   dismisses Review while the write finishes.
+3. Choose **Raw** or **Respond in terminal** to close the reply pane and focus
+   the same native terminal for questions, permissions, and Escape.
+
+Select an HTTP or HTTPS link to open it through VS Code. Reply Capture recognizes
+plain URLs and Markdown links in captured and imported replies.
+
+Copy uses the original text, including line breaks and quoting. A path Copy
+contains just the path. The panel keeps the last captured reply for each eligible
+launch in memory and stops accepting updates when that launch closes or changes.
+A gap in hook delivery can leave an earlier reply available to copy. The label
+identifies the last text captured by the extension.
+
+Automatic capture targets local Windows VS Code sessions. It requires the
+extension’s existing attention hook settings and an observed Claude Code version
+of 2.1.47 or later. The relay connects directly to the extension on `127.0.0.1`.
+Claude Code uses its configured provider and proxy for its own traffic.
+See [the installed smoke receipt in #225](https://github.com/glitchwerks/vscode-claude-workspaces/issues/225)
+for the tested extension and CLI versions.
+[Claude Code 2.1.47 release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.47)
+
+If capture is unavailable, copy one completed reply and choose **Import copied
+reply**. The panel labels it **Imported reply — unverified**. A manual import
+clears when you switch sessions or reload the view. Run remains deferred.
+[#215 design](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215) ·
+[#225 acceptance plan](https://github.com/glitchwerks/vscode-claude-workspaces/issues/225)
 
 ### Claude Code IDE integration can switch panels
 
@@ -385,8 +470,9 @@ the Terminal remains available.
 - Use **Configure Workspace…** after workspace roots change or when a launch
   skips unavailable local or network import roots.
 - If a saved root was removed, renamed, or moved, choose **Start New** to launch
-  from the current default configuration, **Forget Session** to remove its saved
-  metadata, or **Configure Workspace…** to review roots and imports.
+  from the current default configuration, **Forget Session** to delete its
+  local transcript and saved entry, or **Configure Workspace…** to review roots
+  and imports.
 - If Claude rejects a saved UUID after its transcript was cleaned up, choose
   **Start New**, **Forget Session**, or **Open Logs**. Closing the notification
   leaves the saved metadata unchanged.
@@ -406,6 +492,20 @@ To inspect extension diagnostics, open **View: Output** and select the
 normal extension lifecycle. Use `debug` or `trace` to gather more detailed
 diagnostics, then return to `info` when finished. Changes apply immediately;
 you do not need to reload VS Code or recreate a session.
+
+For a Prompt Editor draft that stays in Claude’s input, set the level to
+`trace` before reproducing it with an empty Prompt Editor. Look for the
+`composer-draft-import` event. The `save` field shows the save result and
+`reason` explains why the
+native input was kept or whether the clear was confirmed. For example,
+`save: "saved"` with `reason: "dialog-open"` means the draft was saved
+and a Claude dialog prevented clearing. This event contains no draft text.
+After a successful save, `composer-draft-shortcuts` reports any Claude
+Backspace overrides and the default VS Code bindings that this extension
+contributes for opening Prompt Editor or for Backspace. Both events include a
+session ID. To see which binding VS Code actually dispatches, turn on
+[Keyboard Shortcuts Troubleshooting](https://code.visualstudio.com/docs/configure/keybindings#troubleshooting-keyboard-shortcuts)
+and press the shortcut with the same pane focused.
 
 The channel never logs Claude prompts, responses, terminal traffic, environment
 values, or sensitive carrier arguments.
