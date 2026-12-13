@@ -65,8 +65,12 @@ describe("current release-channel authority", () => {
     assert.equal(lock.version, pkg.version);
     assert.equal(lock.packages[""]?.version, pkg.version);
     if (getChannel(pkg.version) === "stable") {
-      assert.equal(pkg.version, "0.12.0");
-      assert.equal(pkg.vsce?.githubBranch, "prerelease/0.11.x", "Policy registration must preserve the published product manifest");
+      // #300: accept exactly the published-main pair or the prepared 0.14.0 stable candidate pair.
+      const allowedStablePairs = ["0.12.0|prerelease/0.11.x", "0.14.0|prerelease/0.13.x"];
+      assert.ok(
+        allowedStablePairs.includes(`${pkg.version}|${pkg.vsce?.githubBranch}`),
+        `Stable package must be one of (version|githubBranch) ${allowedStablePairs.join(" or ")}; got ${pkg.version}|${pkg.vsce?.githubBranch}`,
+      );
     } else {
       assert.match(pkg.version, /^0\.13\.(0|[1-9]\d*)$/);
       assert.equal(getExpectedSourceBranch(pkg.version), config.activePrerelease);
@@ -76,7 +80,8 @@ describe("current release-channel authority", () => {
   it("reports published stable 0.12.0 and separates the unshipped 0.13 development line", () => {
     const policy = read("docs/versioning-policy.md");
     assert.match(policy, /Current stable version:\s*`0\.12\.0`/i);
-    assert.match(policy, /Latest published testing prerelease:\s*`0\.11\.3`/i);
+    // #300: published-main state reports 0.11.3; the prepared 0.14.0 candidate reports 0.13.4.
+    assert.match(policy, /Latest published testing prerelease:\s*`(?:0\.11\.3|0\.13\.4)`/i);
     assert.match(policy, /Active development pre-release line:\s*`0\.13\.x`/i);
     assert.ok(policy.includes(receipt));
     const readme = read("README.md");
