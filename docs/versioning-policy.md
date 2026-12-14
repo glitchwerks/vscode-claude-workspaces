@@ -5,25 +5,28 @@ pre-release channels through the VS Code Marketplace.
 
 ## Current channels
 
-Current stable version: `0.12.0`, published from `v0.11.3` (#217).
-The [publication receipt](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185)
-records the exact source and matching Marketplace/GitHub package bytes.
-
-Stable candidate version: `0.14.0` (prepared candidate; not published; #300).
+Current stable version: `0.14.0`, published from `v0.13.4` (#300).
+The tag `v0.14.0` points at merge commit `b012b0b93d307eeb5e51234e55bac5fd793ecf6e`
+(PR #301); Publish run 49197627529 published it under approval
+`approval-0.14.0-acb359b5d6f9d481bfb1`
+([GitHub Release v0.14.0](https://github.com/glitchwerks/vscode-claude-workspaces/releases/tag/v0.14.0)).
 It is a full product-snapshot promotion of published `v0.13.4`
 (annotated tag; peeled commit `7888e90236e82eeb8ace92d46fbea7356c4b2710`,
 branch `prerelease/0.13.x`, GitHub Release 479889492, Publish run 49033236151).
-Main-owned publication and guard authority is retained unchanged. The stable
-baseline is `v0.12.0`. A separate policy PR must approve the exact candidate
-before stable admission; publication of stable 0.14.0 is a separate maintainer
-decision and has not happened.
+Main-owned publication and guard authority is retained unchanged. Recorded
+drift tooling for this release is tracked in #303 and #304.
+
+Previous stable version: `0.12.0`, published from `v0.11.3` (#217). The
+[publication receipt](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185)
+records the exact source and matching Marketplace/GitHub package bytes. The
+stable baseline for the 0.14.0 promotion was `v0.12.0`.
 
 Latest published testing prerelease: `0.13.4`
 ([release](https://github.com/glitchwerks/vscode-claude-workspaces/releases/tag/v0.13.4); #297; #300).
 
 Active development pre-release line: `0.13.x` (#220), on
-`prerelease/0.13.x`. Preparing the 0.14.0 candidate does not retire that line,
-register a subsequent line or change published stable 0.12.0. The copying
+`prerelease/0.13.x`. Publishing stable 0.14.0 does not retire that line or
+register a subsequent line. The copying
 companion (#215) is the primary feature of the promoted snapshot. Run, Run again,
 C2 and direct companion answers remain deferred.
 
@@ -31,13 +34,14 @@ The validated 0.12.0 stable source is `c9ee964a671d29bf7e074fb3a41a5bb866cc91b1`
 the preceding published `v0.11.3` snapshot is
 `ef5fd48f4b676881a8730afbf8e583e70565ca11` ([#217](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217)).
 Package preparation statements about 0.12.0 being unpublished are historical;
-the publication receipt supersedes them. Stable 0.14.0 requires the validated
-published `v0.13.4` snapshot and separate promotion/publication approval (#300).
+the publication receipt supersedes them. Stable 0.14.0 was promoted from the
+validated published `v0.13.4` snapshot under separate promotion/publication
+approval (#300).
 
 Physical keyboard/layout/native queue acceptance (#145), original typing and
 rendering failures (#180, #56), and broader activity/notification qualification
 and the recurring macOS watcher concern (#158, #183), plus the `/clear` reply
-capture follow-up (#288), remain open. Preparation does not waive or close them;
+capture follow-up (#288), remain open. Publication does not waive or close them;
 their current release disposition is recorded in
 [#215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7662908807)
 (#300).

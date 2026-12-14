@@ -1,11 +1,11 @@
 # Claude Workspaces user guide
 
-Stable **0.12.0** is published from the validated 0.11.3 snapshot.
+Stable **0.14.0** is published from the validated 0.13.4 prerelease.
 This guide covers its shipped session, prompt-composer and diagnostic features.
-The **0.13.x** development line is registered; no 0.13.x release is published.
+The **0.13.x** development line remains the active pre-release line.
 Remaining physical and reliability acceptance is tracked in
 [#215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215);
-the stable publication receipt remains in [#217](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185).
+the previous stable 0.12.0 publication receipt remains in [#217](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185).
 
 [Back to the feature overview](../README.md)
 
