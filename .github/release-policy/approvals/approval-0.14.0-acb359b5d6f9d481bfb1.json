@@ -1,0 +1,1198 @@
+{
+  "schemaVersion": 1,
+  "kind": "promotion",
+  "mode": "full",
+  "targetVersion": "0.14.0",
+  "issue": 300,
+  "source": {
+    "tag": "v0.13.4",
+    "commit": "7888e90236e82eeb8ace92d46fbea7356c4b2710",
+    "branch": "prerelease/0.13.x",
+    "releaseId": 479889492,
+    "publishRunId": 49033236151
+  },
+  "baseline": {
+    "tag": "v0.12.0",
+    "commit": "c9ee964a671d29bf7e074fb3a41a5bb866cc91b1",
+    "productDigest": "6ca09250eff243033c4bb3d3c37ab2a9ec7d7f1de2d71dd4bcede0021f5dc2fe"
+  },
+  "productDigest": "a10ab3669efd2405f7eb0ea0a5540a74162889d0197630e4f1ab972faec378c0",
+  "changes": [
+    {
+      "path": "CONTRIBUTING.md",
+      "oldEntry": {
+        "path": "CONTRIBUTING.md",
+        "mode": "100644",
+        "contentDigest": "6da82fe40285dcf59ea6db47ef5e5c23a2516e094c34c374b6ca6f7a33a5d9ef"
+      },
+      "newEntry": {
+        "path": "CONTRIBUTING.md",
+        "mode": "100644",
+        "contentDigest": "94c6d8a5225e04c34613f637fc010cab949fafc0bf662ce33c75ae8f9d9caca9"
+      }
+    },
+    {
+      "path": "media/attention/hooks/composer.js",
+      "oldEntry": {
+        "path": "media/attention/hooks/composer.js",
+        "mode": "100644",
+        "contentDigest": "53ee184930f9eb685b70c78ffbaa80bd9d96208f4699a72cd61a5cb537da67df"
+      },
+      "newEntry": {
+        "path": "media/attention/hooks/composer.js",
+        "mode": "100644",
+        "contentDigest": "d7828154da331682ad6be1e4192f46fdbc88dc879bdc233f029f13f15887ccaa"
+      }
+    },
+    {
+      "path": "media/attention/report-activity.ps1",
+      "oldEntry": {
+        "path": "media/attention/report-activity.ps1",
+        "mode": "100644",
+        "contentDigest": "ead6bbce823582959d4f4ee8596ba42ae525ce601a7b4685b2d6918930a801a6"
+      },
+      "newEntry": {
+        "path": "media/attention/report-activity.ps1",
+        "mode": "100644",
+        "contentDigest": "88ca6d75d19a0a051278b351a0e353e9ca163cb56a2cd2013ef37048816b23e0"
+      }
+    },
+    {
+      "path": "media/screenshots/configure-workspace-dialog.png",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "media/screenshots/configure-workspace-dialog.png",
+        "mode": "100644",
+        "contentDigest": "84bc1e9062d4324fb69e8a4844291fa2400271d40fc05e1ca5bccb141d4d62c4"
+      }
+    },
+    {
+      "path": "media/screenshots/workspace-configuration.png",
+      "oldEntry": {
+        "path": "media/screenshots/workspace-configuration.png",
+        "mode": "100644",
+        "contentDigest": "b4d8f8f18fd36156119dee8fb3573e7e01b73703d3c1e4b86161b408f57da829"
+      },
+      "newEntry": null
+    },
+    {
+      "path": "package.json",
+      "oldEntry": {
+        "path": "package.json",
+        "mode": "100644",
+        "contentDigest": "86d3f231f31802844a0b452a91d316003ba363dddc19d2c93eee3698bf192c3d"
+      },
+      "newEntry": {
+        "path": "package.json",
+        "mode": "100644",
+        "contentDigest": "802e6ee54e3b729b42d6a5c617792725f2961c3b9d791ace3bf017b6ea6ca438"
+      }
+    },
+    {
+      "path": "src/attention/attentionHookSettings.ts",
+      "oldEntry": {
+        "path": "src/attention/attentionHookSettings.ts",
+        "mode": "100644",
+        "contentDigest": "b962076c43313c8247726ea963fd5e989f3af6aa3396102c667b192ac6887be1"
+      },
+      "newEntry": {
+        "path": "src/attention/attentionHookSettings.ts",
+        "mode": "100644",
+        "contentDigest": "4a59d978dfc3968e613bb04f85e1a6d49fb1113fc6aaf45ffe6e65657bf00a55"
+      }
+    },
+    {
+      "path": "src/attention/attentionSignalWatcher.ts",
+      "oldEntry": {
+        "path": "src/attention/attentionSignalWatcher.ts",
+        "mode": "100644",
+        "contentDigest": "cfc798d772d01a4df94284b9dcae88215238c9f89b30b542309e46f935b6f4d2"
+      },
+      "newEntry": {
+        "path": "src/attention/attentionSignalWatcher.ts",
+        "mode": "100644",
+        "contentDigest": "6b2d5b4fe1181d517f8eb32b4266228781a316345945fd5211a46c95a435d4bb"
+      }
+    },
+    {
+      "path": "src/companion/companionContent.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/companion/companionContent.ts",
+        "mode": "100644",
+        "contentDigest": "4e045fd4583294fe4a3508efa1fab21e695632bb6c613a922206cd523b94f01e"
+      }
+    },
+    {
+      "path": "src/companion/companionTypes.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/companion/companionTypes.ts",
+        "mode": "100644",
+        "contentDigest": "9c5d0738ff67b82334be299d8422a38ff9b16b0025677a6e1c5d5f281e5bdbe0"
+      }
+    },
+    {
+      "path": "src/companion/savedReply.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/companion/savedReply.ts",
+        "mode": "100644",
+        "contentDigest": "5c471e2ec1b1833bb49feaaeaef9274e372b59edc05f29a9d3c1ad31763dfd3b"
+      }
+    },
+    {
+      "path": "src/companion/stopReplyCapture.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/companion/stopReplyCapture.ts",
+        "mode": "100644",
+        "contentDigest": "31d6c33fd3141b9c89cb01c6ce405c5be86916cad9785b824b0d7ae15a55fcce"
+      }
+    },
+    {
+      "path": "src/companion/stopReplyPreparation.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/companion/stopReplyPreparation.ts",
+        "mode": "100644",
+        "contentDigest": "9ad7b65ab095c939a466205d97c53a58ad0b8e41af6ab2006ef14bf11e2f6302"
+      }
+    },
+    {
+      "path": "src/composer/claudeComposerAdapter.ts",
+      "oldEntry": {
+        "path": "src/composer/claudeComposerAdapter.ts",
+        "mode": "100644",
+        "contentDigest": "7b88e5a2591309da61c783e4fe4e29fa18dd06d392a99bc72546f2fa7bbe545a"
+      },
+      "newEntry": {
+        "path": "src/composer/claudeComposerAdapter.ts",
+        "mode": "100644",
+        "contentDigest": "dd8f13e2d347278f45d77e88cc1de150fc90725d93b15db9ced56ca1d99cbaa0"
+      }
+    },
+    {
+      "path": "src/composer/composerBroker.ts",
+      "oldEntry": {
+        "path": "src/composer/composerBroker.ts",
+        "mode": "100644",
+        "contentDigest": "a199c5f413f25ae254bb8ef44ae0cf89cbd368e209d77ad4a1ca8f1ac8285cc4"
+      },
+      "newEntry": {
+        "path": "src/composer/composerBroker.ts",
+        "mode": "100644",
+        "contentDigest": "97f8f91a7c693894115de6ee6b7ae9440d932f9f286c627db7618c0674f6830b"
+      }
+    },
+    {
+      "path": "src/composer/composerController.ts",
+      "oldEntry": {
+        "path": "src/composer/composerController.ts",
+        "mode": "100644",
+        "contentDigest": "75021cad27c88c8dce19c911a2941faa6c88f85816f803bc64d0d197c177d2e5"
+      },
+      "newEntry": {
+        "path": "src/composer/composerController.ts",
+        "mode": "100644",
+        "contentDigest": "5b80427506c05db500073af2f1a7d6d72e14ecfaffb0ab4b4a212de156eecb15"
+      }
+    },
+    {
+      "path": "src/composer/composerFiles.ts",
+      "oldEntry": {
+        "path": "src/composer/composerFiles.ts",
+        "mode": "100644",
+        "contentDigest": "edbca6779a7f894d7b27ee86ebcfb6e356b4c92ee5196775008afe8b3c689416"
+      },
+      "newEntry": {
+        "path": "src/composer/composerFiles.ts",
+        "mode": "100644",
+        "contentDigest": "c8e194cef286b80030c8c1a28304026ad544784523d3a1d881dffd592f3873e8"
+      }
+    },
+    {
+      "path": "src/composer/composerRuntime.ts",
+      "oldEntry": {
+        "path": "src/composer/composerRuntime.ts",
+        "mode": "100644",
+        "contentDigest": "c11c70f4c2f2ed79aaaa6c09f70451853bd50ce437f6e938737ddb192b7bcde7"
+      },
+      "newEntry": {
+        "path": "src/composer/composerRuntime.ts",
+        "mode": "100644",
+        "contentDigest": "0f88977848645b3bbd98131e2143dbd13967e19888b49248ae09a5f2122c4170"
+      }
+    },
+    {
+      "path": "src/composer/composerStore.ts",
+      "oldEntry": {
+        "path": "src/composer/composerStore.ts",
+        "mode": "100644",
+        "contentDigest": "06dcd400a9f6e113b1c4cfec435f17b23a9b11229390e5931d442bf3d136eda2"
+      },
+      "newEntry": {
+        "path": "src/composer/composerStore.ts",
+        "mode": "100644",
+        "contentDigest": "d88c1b07bcdd258d089669aab428a879714784858c22011614539b7bb88eff4f"
+      }
+    },
+    {
+      "path": "src/composer/composerTypes.ts",
+      "oldEntry": {
+        "path": "src/composer/composerTypes.ts",
+        "mode": "100644",
+        "contentDigest": "73e2995a3d0d948d753ac00e6394487fb58b91c3a643a49e3f2ec813708adfd7"
+      },
+      "newEntry": {
+        "path": "src/composer/composerTypes.ts",
+        "mode": "100644",
+        "contentDigest": "2810b5f49b78002f265b367013443e88edd4e58b52cdc823c9f4ed2272b44681"
+      }
+    },
+    {
+      "path": "src/config/configurationStore.ts",
+      "oldEntry": {
+        "path": "src/config/configurationStore.ts",
+        "mode": "100644",
+        "contentDigest": "4f0aaff4e48c5d5db9ad10faa8d2ebf3ae723cd5c6518d94e962e3bdcb3e93ed"
+      },
+      "newEntry": {
+        "path": "src/config/configurationStore.ts",
+        "mode": "100644",
+        "contentDigest": "dfb22489dd8b17cdeb8d55268d5a254a3611a01cf137e3b27a7440e88a127903"
+      }
+    },
+    {
+      "path": "src/config/setupController.ts",
+      "oldEntry": {
+        "path": "src/config/setupController.ts",
+        "mode": "100644",
+        "contentDigest": "a10aee6dd286cc2ca9405284b20bedeff97d277834460c23f22b466826593a9e"
+      },
+      "newEntry": {
+        "path": "src/config/setupController.ts",
+        "mode": "100644",
+        "contentDigest": "8c5a960638e72bdd7a7c67cfdab5f433cb511c69cf1755c27753f7b6510f22e1"
+      }
+    },
+    {
+      "path": "src/config/setupQuickPick.ts",
+      "oldEntry": {
+        "path": "src/config/setupQuickPick.ts",
+        "mode": "100644",
+        "contentDigest": "8a818eb4566087c68d9fe000f5f83081acb11be2ce872fa1b757f439ff08cc00"
+      },
+      "newEntry": null
+    },
+    {
+      "path": "src/config/workspaceConfig.ts",
+      "oldEntry": {
+        "path": "src/config/workspaceConfig.ts",
+        "mode": "100644",
+        "contentDigest": "994f38726eb3c1c078ba9db57e2bf86d1c184f2bbda822ed6d15c4d8f43a67a7"
+      },
+      "newEntry": {
+        "path": "src/config/workspaceConfig.ts",
+        "mode": "100644",
+        "contentDigest": "0b3f2d27d4cc2f01bfa7c3d59dce6b74be622958642434e6461466ae2fdf82e0"
+      }
+    },
+    {
+      "path": "src/extension.ts",
+      "oldEntry": {
+        "path": "src/extension.ts",
+        "mode": "100644",
+        "contentDigest": "de3958693f55bb45c7806299896e144b53106ee416036232bdae8095994bda34"
+      },
+      "newEntry": {
+        "path": "src/extension.ts",
+        "mode": "100644",
+        "contentDigest": "b7a0342ee8f33adc02157c53eae6423c432515c80c885df16099cec54e3e4b1d"
+      }
+    },
+    {
+      "path": "src/launch/claudeCapabilities.ts",
+      "oldEntry": {
+        "path": "src/launch/claudeCapabilities.ts",
+        "mode": "100644",
+        "contentDigest": "5a3349207e8967445231098c875834d93ae5d26c5d2747d295bbf7bd844f84fa"
+      },
+      "newEntry": {
+        "path": "src/launch/claudeCapabilities.ts",
+        "mode": "100644",
+        "contentDigest": "4b69cf07cdcb73ad6b7bb3f3f5cb3030f6679f5f90071bde7423ff5de389caa8"
+      }
+    },
+    {
+      "path": "src/launch/launchController.ts",
+      "oldEntry": {
+        "path": "src/launch/launchController.ts",
+        "mode": "100644",
+        "contentDigest": "26b081de4632171fd6bbd8fb1ec77a64e5fb22bfb39f1f352288ffe86209497e"
+      },
+      "newEntry": {
+        "path": "src/launch/launchController.ts",
+        "mode": "100644",
+        "contentDigest": "1ec60d3210e58e129dbfedd6d5e65adb64f1ca56d1b5affa57761fe008243e49"
+      }
+    },
+    {
+      "path": "src/launch/launchPlanner.ts",
+      "oldEntry": {
+        "path": "src/launch/launchPlanner.ts",
+        "mode": "100644",
+        "contentDigest": "cef57f4987cbc3f163fc9f168906538cf0218d5526a8571558889d1ccc17fb13"
+      },
+      "newEntry": {
+        "path": "src/launch/launchPlanner.ts",
+        "mode": "100644",
+        "contentDigest": "b02520ef0f38318c2bf5270e90365fd66ca59ac09bffdb903ac04a5c17e51ce7"
+      }
+    },
+    {
+      "path": "src/logging/composerShortcutTrace.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/logging/composerShortcutTrace.ts",
+        "mode": "100644",
+        "contentDigest": "5204dc45869c830a5ae83208579ef88ff557d79ad67bd1b5d656aeaaf0829207"
+      }
+    },
+    {
+      "path": "src/logging/outputLogger.ts",
+      "oldEntry": {
+        "path": "src/logging/outputLogger.ts",
+        "mode": "100644",
+        "contentDigest": "7c9eb97a7d62c0add028db557e504bc2df949a2eb08796c9f5d41d01302807b9"
+      },
+      "newEntry": {
+        "path": "src/logging/outputLogger.ts",
+        "mode": "100644",
+        "contentDigest": "2119e218e903b5acfaa744f331021be362287cae4cf8e192b898830a2455066a"
+      }
+    },
+    {
+      "path": "src/panel/composerProtocol.ts",
+      "oldEntry": {
+        "path": "src/panel/composerProtocol.ts",
+        "mode": "100644",
+        "contentDigest": "e397728c8b6611f44ae10c882355182c4c1f178cbed724e1344c24036e5ba6cd"
+      },
+      "newEntry": {
+        "path": "src/panel/composerProtocol.ts",
+        "mode": "100644",
+        "contentDigest": "387ba51f2f34d2596a2f4cde9dda993e3fe220459b1571de1c026b8d79cfd791"
+      }
+    },
+    {
+      "path": "src/panel/protocol.ts",
+      "oldEntry": {
+        "path": "src/panel/protocol.ts",
+        "mode": "100644",
+        "contentDigest": "1f44db1edb0adb9aae4177001fe8c5ed442cb1bfdfe069dde9a2580efdf902ef"
+      },
+      "newEntry": {
+        "path": "src/panel/protocol.ts",
+        "mode": "100644",
+        "contentDigest": "5f9555be508236cdd6da19a6f757b82e8a22ae05e0f0656c32a9d94806a522ba"
+      }
+    },
+    {
+      "path": "src/panel/replyDisplayDecoder.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/replyDisplayDecoder.ts",
+        "mode": "100644",
+        "contentDigest": "8b88d036a3d00d7b31b212dd39e476b0c1de2318a669a10fc32658ba5b385147"
+      }
+    },
+    {
+      "path": "src/panel/savedReplyProtocol.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/savedReplyProtocol.ts",
+        "mode": "100644",
+        "contentDigest": "54a25ccaa4701720bb37bd903cade1f7ac8d82447a18242aff6ede6f6f47bd83"
+      }
+    },
+    {
+      "path": "src/panel/sessionPanelProvider.ts",
+      "oldEntry": {
+        "path": "src/panel/sessionPanelProvider.ts",
+        "mode": "100644",
+        "contentDigest": "7a2c4d97b7414941e5ca739ffce45e531f81cb49029b579d7e660bfaf575ba56"
+      },
+      "newEntry": {
+        "path": "src/panel/sessionPanelProvider.ts",
+        "mode": "100644",
+        "contentDigest": "35e70a24ca7f871d732c57e5cd25d510314993861b7153e7a20027b69f2a88f2"
+      }
+    },
+    {
+      "path": "src/panel/webview/companion/copyPreview.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/companion/copyPreview.ts",
+        "mode": "100644",
+        "contentDigest": "ba8466fec1d002f054f27f1de442b785ee76c4722c00f233dbcbfd9feda870fb"
+      }
+    },
+    {
+      "path": "src/panel/webview/companion/replyContent.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/companion/replyContent.ts",
+        "mode": "100644",
+        "contentDigest": "e80f7615eb644bd35e0c81ce5408638570a599b982b939f3caa97cad974263f0"
+      }
+    },
+    {
+      "path": "src/panel/webview/companion/savedReplyView.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/companion/savedReplyView.ts",
+        "mode": "100644",
+        "contentDigest": "541ffe66cf4308dcb08219f3c682d452e981e8e1019e7b3764e1c531b310ae1f"
+      }
+    },
+    {
+      "path": "src/panel/webview/companion/styles.css",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/companion/styles.css",
+        "mode": "100644",
+        "contentDigest": "08eb9c01fcc484450e4a01a36b74c12ce651e2d96b5847f073225336f8e7a56b"
+      }
+    },
+    {
+      "path": "src/panel/webview/composer/styles.css",
+      "oldEntry": {
+        "path": "src/panel/webview/composer/styles.css",
+        "mode": "100644",
+        "contentDigest": "5d8bd69a6de2d83b31d23e37941f93aa8ea51f15d1c2811303450f124c5a4221"
+      },
+      "newEntry": {
+        "path": "src/panel/webview/composer/styles.css",
+        "mode": "100644",
+        "contentDigest": "79349d2c6d4c73dd034d670185a3e9578160419fad6860a59f8859f9142a7a83"
+      }
+    },
+    {
+      "path": "src/panel/webview/composer/view.ts",
+      "oldEntry": {
+        "path": "src/panel/webview/composer/view.ts",
+        "mode": "100644",
+        "contentDigest": "d8e5717317e675d1cbfd727846e70356eb27b5b1c3efdd07dfe4e5aaf866236b"
+      },
+      "newEntry": {
+        "path": "src/panel/webview/composer/view.ts",
+        "mode": "100644",
+        "contentDigest": "afbb859dbfdccb600d458a6b2afe22200ec89f73061921bb0ea0ae0e00939d77"
+      }
+    },
+    {
+      "path": "src/panel/webview/index.ts",
+      "oldEntry": {
+        "path": "src/panel/webview/index.ts",
+        "mode": "100644",
+        "contentDigest": "6f6ea8df1811ada1f80cbb9c7f6dc3575c9e2f27a3ae107aa18a559d819de5dc"
+      },
+      "newEntry": {
+        "path": "src/panel/webview/index.ts",
+        "mode": "100644",
+        "contentDigest": "2f93e61065cf9abe619eabdb668800310ab83aef4a708c97dc6e778317b0f357"
+      }
+    },
+    {
+      "path": "src/panel/webview/renderer.ts",
+      "oldEntry": {
+        "path": "src/panel/webview/renderer.ts",
+        "mode": "100644",
+        "contentDigest": "a506de0fed6f97cf6e4111bacaf4b3d454abbd1c482482693b519c196d1c9136"
+      },
+      "newEntry": {
+        "path": "src/panel/webview/renderer.ts",
+        "mode": "100644",
+        "contentDigest": "13c8db212b31796b7090bf262033fa7bf3b66b8a90bf75af51abcb640477a206"
+      }
+    },
+    {
+      "path": "src/panel/webview/resumeSessions.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/resumeSessions.ts",
+        "mode": "100644",
+        "contentDigest": "05c55cd1160cd208282b050660a98295379b34f778ed63653e9d921a44455920"
+      }
+    },
+    {
+      "path": "src/panel/webview/styles.css",
+      "oldEntry": {
+        "path": "src/panel/webview/styles.css",
+        "mode": "100644",
+        "contentDigest": "f6317ca9893fa0c07492641630246ec6a6d6675e398e6e6da44c9ce40db5976a"
+      },
+      "newEntry": {
+        "path": "src/panel/webview/styles.css",
+        "mode": "100644",
+        "contentDigest": "a08ed8fe21c033487e101f6f078d2eca6b63db77114d41dca80372489c73ca1e"
+      }
+    },
+    {
+      "path": "src/panel/webview/workspaceConfiguration.css",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/workspaceConfiguration.css",
+        "mode": "100644",
+        "contentDigest": "a9435c3c880517a3544e15259b3c2e5453fe9220040a14913f806abe239fae2c"
+      }
+    },
+    {
+      "path": "src/panel/webview/workspaceConfiguration.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/panel/webview/workspaceConfiguration.ts",
+        "mode": "100644",
+        "contentDigest": "80370034580f8c0e453747092b5da4ff9daa894f427fa57cd7e0fc8da73a7c79"
+      }
+    },
+    {
+      "path": "src/panel/webview/xtermTerminal.ts",
+      "oldEntry": {
+        "path": "src/panel/webview/xtermTerminal.ts",
+        "mode": "100644",
+        "contentDigest": "ad9a88a7a60f0ecf79a2f19b7913b9de706bde9b47fad5f0ee35243f6c795a39"
+      },
+      "newEntry": {
+        "path": "src/panel/webview/xtermTerminal.ts",
+        "mode": "100644",
+        "contentDigest": "a77cdd335be50e8c089b58d11fe58199d1ac80bbbf598b8737d38ce50092578a"
+      }
+    },
+    {
+      "path": "src/sessions/resumableSessionStore.ts",
+      "oldEntry": {
+        "path": "src/sessions/resumableSessionStore.ts",
+        "mode": "100644",
+        "contentDigest": "0254a66b922bba0b94ac376b7f0ef816410cd2f0a3a26817d134b115c2675cd3"
+      },
+      "newEntry": {
+        "path": "src/sessions/resumableSessionStore.ts",
+        "mode": "100644",
+        "contentDigest": "d4e1c89a142a5b64f5509f3524848e93d23052f9767eb77ebd435d287ae0c804"
+      }
+    },
+    {
+      "path": "src/sessions/sessionManager.ts",
+      "oldEntry": {
+        "path": "src/sessions/sessionManager.ts",
+        "mode": "100644",
+        "contentDigest": "3fdbf3df63d1e89bc6be6274e1bdda9f18a7ca96344af3d7be7b39645ea75cea"
+      },
+      "newEntry": {
+        "path": "src/sessions/sessionManager.ts",
+        "mode": "100644",
+        "contentDigest": "cb38bdc83ecb6fafd5439601b2e6077a47259833cc2a74d4b6cf55ae383b7426"
+      }
+    },
+    {
+      "path": "src/sessions/sessionTranscript.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "src/sessions/sessionTranscript.ts",
+        "mode": "100644",
+        "contentDigest": "9bf423e1a7482414734501d5ddcbb0280ae30ae7f097cca04e1c336da24c9df2"
+      }
+    },
+    {
+      "path": "test/fixtures/companion/copy-cases.json",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/fixtures/companion/copy-cases.json",
+        "mode": "100644",
+        "contentDigest": "7d88cf922a4d78e69c3e045fabdc7ad04d8f747c9b9bcf951c8e6a4aa4956463"
+      }
+    },
+    {
+      "path": "test/integration/activation.test.ts",
+      "oldEntry": {
+        "path": "test/integration/activation.test.ts",
+        "mode": "100644",
+        "contentDigest": "a8b66b501c75cc933a262adaa70bc00920de0116822718c9485a3ddb59a65281"
+      },
+      "newEntry": {
+        "path": "test/integration/activation.test.ts",
+        "mode": "100644",
+        "contentDigest": "2d7727433c6da9ae55825f8e82fd1c020f21a02c4f5063a568a5a3ec88e1cc8d"
+      }
+    },
+    {
+      "path": "test/integration/composer.test.ts",
+      "oldEntry": {
+        "path": "test/integration/composer.test.ts",
+        "mode": "100644",
+        "contentDigest": "b25d69a143fda2ed072569bc76068ba693e5c0cb5ffafc21766cbd11e168cc93"
+      },
+      "newEntry": {
+        "path": "test/integration/composer.test.ts",
+        "mode": "100644",
+        "contentDigest": "9645da3401d72f86c98219906ac6a7ee87b7807f7488b89d349406b38d678803"
+      }
+    },
+    {
+      "path": "test/integration/defaultRootImport.test.ts",
+      "oldEntry": {
+        "path": "test/integration/defaultRootImport.test.ts",
+        "mode": "100644",
+        "contentDigest": "8a2d2385bc462adcf690e3188841e76624abd1046e933fe4c0dee58052f5b75f"
+      },
+      "newEntry": {
+        "path": "test/integration/defaultRootImport.test.ts",
+        "mode": "100644",
+        "contentDigest": "b5ee8a5d7c6ea7cdb3ef7c759d5c6f8391745d1aeee30d677be0db71db82af9a"
+      }
+    },
+    {
+      "path": "test/integration/lifecycle.test.ts",
+      "oldEntry": {
+        "path": "test/integration/lifecycle.test.ts",
+        "mode": "100644",
+        "contentDigest": "56a1754712bb947c5f83d79df95eea658e5297bedc62198dffd8fb1687e17ab2"
+      },
+      "newEntry": {
+        "path": "test/integration/lifecycle.test.ts",
+        "mode": "100644",
+        "contentDigest": "3ce118533fbed6443af7e886a0f46d7138ef587d77ebabf2e820ea45be089642"
+      }
+    },
+    {
+      "path": "test/support/composerNativeProbe.ts",
+      "oldEntry": {
+        "path": "test/support/composerNativeProbe.ts",
+        "mode": "100644",
+        "contentDigest": "6545a67b3d35a699b04db627663bccc5c3e503d1bb5f06a2be955ca06987083f"
+      },
+      "newEntry": {
+        "path": "test/support/composerNativeProbe.ts",
+        "mode": "100644",
+        "contentDigest": "9dcd75681d4d2867a232d23fbccd9ef0d3b7723b257f312f9e1573dd106981c4"
+      }
+    },
+    {
+      "path": "test/unit/attentionCompletionMod.test.ts",
+      "oldEntry": {
+        "path": "test/unit/attentionCompletionMod.test.ts",
+        "mode": "100644",
+        "contentDigest": "af7f01b38f0fca338121887213d378878fac2ec1c5c41d852508e82d19b5e335"
+      },
+      "newEntry": {
+        "path": "test/unit/attentionCompletionMod.test.ts",
+        "mode": "100644",
+        "contentDigest": "f76e3b9a20d5f377c6c711a0187222f84537fac0e3ba1c0ab00694e4a2132dc5"
+      }
+    },
+    {
+      "path": "test/unit/attentionHookScript.test.ts",
+      "oldEntry": {
+        "path": "test/unit/attentionHookScript.test.ts",
+        "mode": "100644",
+        "contentDigest": "6a6130774b2dfcdbd8b74c5541c80cd07fdac3dca8b467d94b23c11b547f9fe2"
+      },
+      "newEntry": {
+        "path": "test/unit/attentionHookScript.test.ts",
+        "mode": "100644",
+        "contentDigest": "c14cf78bcb86c0b37be69d9769e4124b9dca0463ebc7ff7a9631240ac298d09b"
+      }
+    },
+    {
+      "path": "test/unit/attentionSignalWatcher.test.ts",
+      "oldEntry": {
+        "path": "test/unit/attentionSignalWatcher.test.ts",
+        "mode": "100644",
+        "contentDigest": "7cd26880b7c0ad85ebac6459b4d1b2f003a73aa4acb0559991eab3833fc4076b"
+      },
+      "newEntry": {
+        "path": "test/unit/attentionSignalWatcher.test.ts",
+        "mode": "100644",
+        "contentDigest": "834063a27f129a8be46f705b32fec9da6d7fea4616a4e3071366dcd7131b17da"
+      }
+    },
+    {
+      "path": "test/unit/claudeCapabilities.test.ts",
+      "oldEntry": {
+        "path": "test/unit/claudeCapabilities.test.ts",
+        "mode": "100644",
+        "contentDigest": "8062f6470a754075d40f5f30c2db3842402a7d7a8d2c8de340fc7ce26dbcd3d7"
+      },
+      "newEntry": {
+        "path": "test/unit/claudeCapabilities.test.ts",
+        "mode": "100644",
+        "contentDigest": "74af1e0c83350b8120e267d8f7b68e3be922f20008278bdcec4e49c4d9b82cf7"
+      }
+    },
+    {
+      "path": "test/unit/claudeComposerAdapter.test.ts",
+      "oldEntry": {
+        "path": "test/unit/claudeComposerAdapter.test.ts",
+        "mode": "100644",
+        "contentDigest": "ee8150670462536b778d2d46bf6a81ce98270d3b8d00796ac6d6d85f9b50c0fc"
+      },
+      "newEntry": {
+        "path": "test/unit/claudeComposerAdapter.test.ts",
+        "mode": "100644",
+        "contentDigest": "f2f4e12fe0a9566be62337ea637563a44156f2d9b21f4fcda77a2f873edce22b"
+      }
+    },
+    {
+      "path": "test/unit/companionContent.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/companionContent.test.ts",
+        "mode": "100644",
+        "contentDigest": "49d0aff747ec27a0e05b4894ddbebc95879d7fc256063322a469ee9c236ad419"
+      }
+    },
+    {
+      "path": "test/unit/composerBroker.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerBroker.test.ts",
+        "mode": "100644",
+        "contentDigest": "8f054dc8e738371cb37a4f2b758e85b592cffcf4080183de290e48039bc36c33"
+      },
+      "newEntry": {
+        "path": "test/unit/composerBroker.test.ts",
+        "mode": "100644",
+        "contentDigest": "f1d5ccb3160ad22558ff0fe09620a3de7359073bb9cd97eaa1c96635b816ac36"
+      }
+    },
+    {
+      "path": "test/unit/composerController.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerController.test.ts",
+        "mode": "100644",
+        "contentDigest": "7c1bcd7c972aac4cedf0bb8817fb01663fa7399a9e3286ee2076b21b62a9f597"
+      },
+      "newEntry": {
+        "path": "test/unit/composerController.test.ts",
+        "mode": "100644",
+        "contentDigest": "3976f0553621d626e5848db0f9f504143ff55eab5f58d2faa0770248ceeb92ec"
+      }
+    },
+    {
+      "path": "test/unit/composerNativeMod.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerNativeMod.test.ts",
+        "mode": "100644",
+        "contentDigest": "be6219204874cff87d1745e3f53e82c362082bb8e3ba80ca6c62eec10a805dda"
+      },
+      "newEntry": {
+        "path": "test/unit/composerNativeMod.test.ts",
+        "mode": "100644",
+        "contentDigest": "f4aba931f755bbfd67da493d675ea19b8ceabed63f9593398cb77e6227747c61"
+      }
+    },
+    {
+      "path": "test/unit/composerNativeProbe.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerNativeProbe.test.ts",
+        "mode": "100644",
+        "contentDigest": "c5da48f2702ac80d4156766d012ffea7ec08a69ed1ba49db6dbe297dc6342d75"
+      },
+      "newEntry": {
+        "path": "test/unit/composerNativeProbe.test.ts",
+        "mode": "100644",
+        "contentDigest": "ce20abdf452cb347d0bbf02e175c822155319e0af023ab8fe19e9bebbaf5dbfc"
+      }
+    },
+    {
+      "path": "test/unit/composerProtocol.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerProtocol.test.ts",
+        "mode": "100644",
+        "contentDigest": "5ea46e63795b23209a600742ca0300131e660dda7ea93e6caea7e97336701095"
+      },
+      "newEntry": {
+        "path": "test/unit/composerProtocol.test.ts",
+        "mode": "100644",
+        "contentDigest": "ac95f8eee9643304cd8cc8410b555a04d64b6e02ee7dba794ca33ca2bdf1a0d7"
+      }
+    },
+    {
+      "path": "test/unit/composerRuntime.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerRuntime.test.ts",
+        "mode": "100644",
+        "contentDigest": "6408693918fe763add4036af00ec0415cb59f210e4d0f6d2a77baacf0ac8c853"
+      },
+      "newEntry": {
+        "path": "test/unit/composerRuntime.test.ts",
+        "mode": "100644",
+        "contentDigest": "3172de1f24a6a0a689994c37dba86ad7f31c54e5d80a68c755f4b86cdfd345d6"
+      }
+    },
+    {
+      "path": "test/unit/composerTabCompletion.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerTabCompletion.test.ts",
+        "mode": "100644",
+        "contentDigest": "6989724960abd1e434f7cc0119a08a765fd89906a1be323025913e784eef1f1f"
+      },
+      "newEntry": {
+        "path": "test/unit/composerTabCompletion.test.ts",
+        "mode": "100644",
+        "contentDigest": "94b0c814b649dbdbdf15514f7a479d810e89637b0ad9f82cdbe5f3df14b4d8a1"
+      }
+    },
+    {
+      "path": "test/unit/composerView.test.ts",
+      "oldEntry": {
+        "path": "test/unit/composerView.test.ts",
+        "mode": "100644",
+        "contentDigest": "b46e7c6430531cab123d791e60164077d9181836c5a56c8d3929a9e4c7184916"
+      },
+      "newEntry": {
+        "path": "test/unit/composerView.test.ts",
+        "mode": "100644",
+        "contentDigest": "c6eaa5ec078de0a0a85777843786057617697d7b88b7974be2044ab69858df6a"
+      }
+    },
+    {
+      "path": "test/unit/configurationStore.test.ts",
+      "oldEntry": {
+        "path": "test/unit/configurationStore.test.ts",
+        "mode": "100644",
+        "contentDigest": "776f40723ae098ba658e5454df860d79d50373701e968f0017ae5be607e1959f"
+      },
+      "newEntry": {
+        "path": "test/unit/configurationStore.test.ts",
+        "mode": "100644",
+        "contentDigest": "751e1db9bc52611277c34b4d67898f571281996d11b949a6fae850198ae000d4"
+      }
+    },
+    {
+      "path": "test/unit/conversationEligibility.test.ts",
+      "oldEntry": {
+        "path": "test/unit/conversationEligibility.test.ts",
+        "mode": "100644",
+        "contentDigest": "4a78e63388f89c2fad009e56f22dbb5e02ca569669c9318122c421bd33ccb399"
+      },
+      "newEntry": {
+        "path": "test/unit/conversationEligibility.test.ts",
+        "mode": "100644",
+        "contentDigest": "cbd89674ca540f986002107f37ea9a1e5974e77beb78b205bb81960c550f13a6"
+      }
+    },
+    {
+      "path": "test/unit/copyPreviewPending.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/copyPreviewPending.test.ts",
+        "mode": "100644",
+        "contentDigest": "c97f68088e4644cbf3764d27aa0905eaa94839d97474677f999a3fa9593cc694"
+      }
+    },
+    {
+      "path": "test/unit/defaultRootImport.test.ts",
+      "oldEntry": {
+        "path": "test/unit/defaultRootImport.test.ts",
+        "mode": "100644",
+        "contentDigest": "826c8860db3be38efd8f64cf76050323bd476adfdf3d1d76852c85d515ec8cbf"
+      },
+      "newEntry": {
+        "path": "test/unit/defaultRootImport.test.ts",
+        "mode": "100644",
+        "contentDigest": "baa8f2e4db21665b545ba14f24abc12e0902dcd2a416996067464aa729956ba1"
+      }
+    },
+    {
+      "path": "test/unit/launchPlanner.test.ts",
+      "oldEntry": {
+        "path": "test/unit/launchPlanner.test.ts",
+        "mode": "100644",
+        "contentDigest": "9d4b9629987c6b788c42eb0601bafc15dd18a385288b0553c113a6fd941f1b03"
+      },
+      "newEntry": {
+        "path": "test/unit/launchPlanner.test.ts",
+        "mode": "100644",
+        "contentDigest": "3bc98e184c518a5341810a4cd9af9e78f63214fa1bdad89161f9f86c1bfbda2f"
+      }
+    },
+    {
+      "path": "test/unit/nodePtyPatch.test.ts",
+      "oldEntry": {
+        "path": "test/unit/nodePtyPatch.test.ts",
+        "mode": "100644",
+        "contentDigest": "1f685e2a0c096d6b56169efd611158d129c3f7a255a57d4c8cc7ff4a6e499cbf"
+      },
+      "newEntry": {
+        "path": "test/unit/nodePtyPatch.test.ts",
+        "mode": "100644",
+        "contentDigest": "0c6cf47f7c4d8773b0ab54ba904ce518e5cd12be5462c2d84e6991b9472c295e"
+      }
+    },
+    {
+      "path": "test/unit/outputLogger.test.ts",
+      "oldEntry": {
+        "path": "test/unit/outputLogger.test.ts",
+        "mode": "100644",
+        "contentDigest": "1e4107548865dedbf53d4ee247be2957c04843467b0ab49a2fca0cc5fbca4ee4"
+      },
+      "newEntry": {
+        "path": "test/unit/outputLogger.test.ts",
+        "mode": "100644",
+        "contentDigest": "a3dea3fd284dbd07ba35e6d10574a5d7f7f893680cae7c406bcd0dd0d249773a"
+      }
+    },
+    {
+      "path": "test/unit/packageAssets.test.ts",
+      "oldEntry": {
+        "path": "test/unit/packageAssets.test.ts",
+        "mode": "100644",
+        "contentDigest": "0e939a64867b7f7fbd2d037d0be57022d0104eb09c2cb59fa3ed6f076a40cfca"
+      },
+      "newEntry": {
+        "path": "test/unit/packageAssets.test.ts",
+        "mode": "100644",
+        "contentDigest": "bc88ca5a7c96f006bd000446d0024c9ab4541621837a92245671b934c35b3437"
+      }
+    },
+    {
+      "path": "test/unit/protocol.test.ts",
+      "oldEntry": {
+        "path": "test/unit/protocol.test.ts",
+        "mode": "100644",
+        "contentDigest": "f1a5fb159c967800ce1cad078a40b5831c8037343570873f8f5ee825c2bb92cb"
+      },
+      "newEntry": {
+        "path": "test/unit/protocol.test.ts",
+        "mode": "100644",
+        "contentDigest": "8ae517b2e27fbedc51f0b7420400cf88916d70b63b4e09cd7bb2b1b72d00d75d"
+      }
+    },
+    {
+      "path": "test/unit/replyDisplayDecoder.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/replyDisplayDecoder.test.ts",
+        "mode": "100644",
+        "contentDigest": "bbbb0787ef3d8482e9e7e61540840d417e64f20efa527b5883de3c17d88d3bc8"
+      }
+    },
+    {
+      "path": "test/unit/resumableSessionStore.test.ts",
+      "oldEntry": {
+        "path": "test/unit/resumableSessionStore.test.ts",
+        "mode": "100644",
+        "contentDigest": "e2120d59a4ee5fb40f065069d52c043414e4ec66602921cbd5e3fff2e8b3fb4e"
+      },
+      "newEntry": {
+        "path": "test/unit/resumableSessionStore.test.ts",
+        "mode": "100644",
+        "contentDigest": "bcca202cb453541c6505a9d62dbd98f09c77382befabb31854518868e9a8d1b8"
+      }
+    },
+    {
+      "path": "test/unit/resumeSessions.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/resumeSessions.test.ts",
+        "mode": "100644",
+        "contentDigest": "0159c662ca02837fc5f5d7046dc00f5bf87b37301af4a036e63326f06c1a6053"
+      }
+    },
+    {
+      "path": "test/unit/savedReply.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/savedReply.test.ts",
+        "mode": "100644",
+        "contentDigest": "eaf74420bec404dfcfe78e6c44dcee2132ca43ce2afc3aa441081a443ee2e2ac"
+      }
+    },
+    {
+      "path": "test/unit/savedReplyProvider.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/savedReplyProvider.test.ts",
+        "mode": "100644",
+        "contentDigest": "db2110114b0804a92821200b8860512114e9c22321933c8e59eed30278291604"
+      }
+    },
+    {
+      "path": "test/unit/savedReplyView.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/savedReplyView.test.ts",
+        "mode": "100644",
+        "contentDigest": "150c3d14f05214caae05813869cebe07af1d5409f702a9225e606090347117f1"
+      }
+    },
+    {
+      "path": "test/unit/sessionManager.test.ts",
+      "oldEntry": {
+        "path": "test/unit/sessionManager.test.ts",
+        "mode": "100644",
+        "contentDigest": "edc76edfe37b1744af5c735d596d5413e4d9daca0f6231e0a4f9b9108cf6d5d7"
+      },
+      "newEntry": {
+        "path": "test/unit/sessionManager.test.ts",
+        "mode": "100644",
+        "contentDigest": "4638dcfc30fd2f1ac578b911aaea31c126e77d244f9f775c657b7bfb40c6cd2c"
+      }
+    },
+    {
+      "path": "test/unit/sessionResumeController.test.ts",
+      "oldEntry": {
+        "path": "test/unit/sessionResumeController.test.ts",
+        "mode": "100644",
+        "contentDigest": "941d3b38c6ad4462f2bacc423979f64981bbfe57745c965a074da64a33216eeb"
+      },
+      "newEntry": {
+        "path": "test/unit/sessionResumeController.test.ts",
+        "mode": "100644",
+        "contentDigest": "8e48b8a62c8ca8aeee214cdecd4a790588ae7f481ad031d73933b51f030ca7f2"
+      }
+    },
+    {
+      "path": "test/unit/sessionTranscript.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/sessionTranscript.test.ts",
+        "mode": "100644",
+        "contentDigest": "ff8843e101fbf204000404f2e8e5c5467432202d30762480f6b543a24f73389a"
+      }
+    },
+    {
+      "path": "test/unit/setupController.test.ts",
+      "oldEntry": {
+        "path": "test/unit/setupController.test.ts",
+        "mode": "100644",
+        "contentDigest": "a1bd0a79763e4661ade701502f4f883fa6e411d0505267d529297f68b716f7b3"
+      },
+      "newEntry": {
+        "path": "test/unit/setupController.test.ts",
+        "mode": "100644",
+        "contentDigest": "2f80eb74ccf8d119cfe110ea964764683713c71963fbd0c681b1928fb67d5b74"
+      }
+    },
+    {
+      "path": "test/unit/setupQuickPick.test.ts",
+      "oldEntry": {
+        "path": "test/unit/setupQuickPick.test.ts",
+        "mode": "100644",
+        "contentDigest": "561899e4b2560f5e84ec8df5de18775823b2a5e86ae60baa6110ab68a7578c40"
+      },
+      "newEntry": null
+    },
+    {
+      "path": "test/unit/stopReplyCapture.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/stopReplyCapture.test.ts",
+        "mode": "100644",
+        "contentDigest": "da011b69b737a727bff7f757462e532992ffba6d2580cf48050e50a03d6b22af"
+      }
+    },
+    {
+      "path": "test/unit/stopReplyClear.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/stopReplyClear.test.ts",
+        "mode": "100644",
+        "contentDigest": "64b82b105f852a8b676da27ab90e866feffce677374a01512344f9fc66e416e9"
+      }
+    },
+    {
+      "path": "test/unit/stopReplyLaunch.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/stopReplyLaunch.test.ts",
+        "mode": "100644",
+        "contentDigest": "11852a50bee34591e7ea1a463bea8616df363a1994863128351e723beac85a69"
+      }
+    },
+    {
+      "path": "test/unit/stopReplyPreparation.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/stopReplyPreparation.test.ts",
+        "mode": "100644",
+        "contentDigest": "c9c1e4990bc4bee1324ce64e5533175b7f87c17df4073e8198e5dbb1d2d37a27"
+      }
+    },
+    {
+      "path": "test/unit/webviewRenderer.test.ts",
+      "oldEntry": {
+        "path": "test/unit/webviewRenderer.test.ts",
+        "mode": "100644",
+        "contentDigest": "65152d5e3b5935915b6d031d01951ea4b8f8b849ca36e56d13c5fd2d9285de2d"
+      },
+      "newEntry": {
+        "path": "test/unit/webviewRenderer.test.ts",
+        "mode": "100644",
+        "contentDigest": "1a69f41b5543b99827dc4871474643aca761e732ee8aa2cfcf65ea9a0b48e72e"
+      }
+    },
+    {
+      "path": "test/unit/workspaceConfigurationView.test.ts",
+      "oldEntry": null,
+      "newEntry": {
+        "path": "test/unit/workspaceConfigurationView.test.ts",
+        "mode": "100644",
+        "contentDigest": "45a6c4a53d5fa8a669fd11dd4e3d801cb8eb00531fd29e2e94d488aa9de35858"
+      }
+    },
+    {
+      "path": "test/unit/xtermTerminal.test.ts",
+      "oldEntry": {
+        "path": "test/unit/xtermTerminal.test.ts",
+        "mode": "100644",
+        "contentDigest": "0f8b9f68476978780dccb96b4d40d26dbfeba464248c01726fce1c7f49beda28"
+      },
+      "newEntry": {
+        "path": "test/unit/xtermTerminal.test.ts",
+        "mode": "100644",
+        "contentDigest": "fb64506557662f2eb76fc3bc51603840130be467d2ac0cdb3cb2af5ed0a89ee1"
+      }
+    }
+  ],
+  "changeDigest": "ec75ec510dad3cfa07251bde555ff074076dd5a1e914f77017cbb2a515c076ab",
+  "sourceCommits": [],
+  "sourcePullRequests": [],
+  "rationale": "Promote the published, validated prerelease 0.13.4 to stable 0.14.0 as a full promotion; records the exact main drift from v0.12.0 (CONTRIBUTING.md, packageAssets test) per #303.",
+  "baselineDrift": {
+    "mainProductDigest": "5b76cac78751678f6e648f35a782b06bcb5d5dd145d55eeb5e386f68254c97b9",
+    "changes": [
+      {
+        "path": "CONTRIBUTING.md",
+        "oldEntry": {
+          "path": "CONTRIBUTING.md",
+          "mode": "100644",
+          "contentDigest": "0d3f7c3f451e520715c6b3df6fbe4eca5db4227adf122877d424485c7fe56fc6"
+        },
+        "newEntry": {
+          "path": "CONTRIBUTING.md",
+          "mode": "100644",
+          "contentDigest": "6da82fe40285dcf59ea6db47ef5e5c23a2516e094c34c374b6ca6f7a33a5d9ef"
+        }
+      },
+      {
+        "path": "test/unit/packageAssets.test.ts",
+        "oldEntry": {
+          "path": "test/unit/packageAssets.test.ts",
+          "mode": "100644",
+          "contentDigest": "f997715e94243a5dd66f2facbf8b1e24be3a60654e6e2253f8a60f43b7b66faf"
+        },
+        "newEntry": {
+          "path": "test/unit/packageAssets.test.ts",
+          "mode": "100644",
+          "contentDigest": "0e939a64867b7f7fbd2d037d0be57022d0104eb09c2cb59fa3ed6f076a40cfca"
+        }
+      }
+    ],
+    "changeDigest": "75b0638ff6b6b4eb04eef1d1e6bf74b6e72fd2ff40b8181aa0edf5f3e78ec7d5"
+  },
+  "candidatePullRequest": 301,
+  "id": "approval-0.14.0-acb359b5d6f9d481bfb1"
+}
