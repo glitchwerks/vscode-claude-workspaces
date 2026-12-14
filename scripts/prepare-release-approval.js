@@ -135,7 +135,7 @@ async function runAuthoring(args, options = {}) {
     record = buildApproval(repo, { kind: hotfix ? "hotfix" : "promotion", mode: hotfix ? "compatibility" : (values.mode || "full"),
       targetVersion: version, issue, candidatePullRequest: pr.number, source, baselineTag: values["baseline-tag"], candidateCommit: pr.head.sha,
       sourceCommits: list(values, "source-commits"), sourcePullRequests: list(values, "source-prs", true), rationale: values.rationale,
-      ...(values.supersedes ? { supersedes: values.supersedes } : {}) });
+      ...(values.supersedes ? { supersedes: values.supersedes } : {}), ...(hotfix ? {} : { baseCommit: pr.base.sha }) });
     validateApproval(repo, record, pr.base.sha, pr.head.sha);
     await verifySelection(repo, record, github, policy.config.repository);
     validateLedger(policy, { ...policy, approvals: [...policy.approvals, record] });

@@ -103,6 +103,16 @@ resulting product, and exact product/supporting-test changes. It remains valid
 across policy-only main updates. Another product fix or candidate/test edit needs
 a refreshed approval with explicit supersession (#157).
 
+When `main` already differs from the stable baseline tag by product or
+supporting-test files, a promotion record may carry `baselineDrift`: the exact
+changed entries between the baseline tag and `main`, the resulting `main` product
+digest, and their change digest. The record's own scope is then measured from
+`main` to the candidate. Validation requires `main` to still match the recorded
+drift exactly, so any further product or supporting-test change to `main`, including
+to a recorded file, invalidates the approval. Only exact drift is accepted; there is
+no directory-wide exception. Policy-only `main` updates still do not invalidate it
+(#303).
+
 Selection or changed conflict/compatibility bytes require `--mode selective` or
 `--mode compatibility`, a linked issue, rationale, exact changed entry identities,
 and resulting fingerprints. There is no directory-wide exception. Records are
