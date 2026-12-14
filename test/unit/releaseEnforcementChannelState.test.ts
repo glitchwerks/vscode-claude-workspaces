@@ -77,9 +77,9 @@ describe("current release-channel authority", () => {
       assert.equal(pkg.vsce?.githubBranch, config.activePrerelease);
     }
   });
-  it("reports published stable 0.12.0 and separates the unshipped 0.13 development line", () => {
+  it("reports published stable 0.14.0 and separates the unshipped 0.13 development line", () => {
     const policy = read("docs/versioning-policy.md");
-    assert.match(policy, /Current stable version:\s*`0\.12\.0`/i);
+    assert.match(policy, /Current stable version:\s*`0\.14\.0`/i);
     // #300: published-main state reports 0.11.3; the prepared 0.14.0 candidate reports 0.13.4.
     assert.match(policy, /Latest published testing prerelease:\s*`(?:0\.11\.3|0\.13\.4)`/i);
     assert.match(policy, /Active development pre-release line:\s*`0\.13\.x`/i);
@@ -87,9 +87,9 @@ describe("current release-channel authority", () => {
     const readme = read("README.md");
     const guide = read("docs/user-guide.md");
     for (const document of [readme, guide]) {
-      assert.match(document, /stable\s+\*\*0\.12\.0\*\*\s+is published/i);
+      assert.match(document, /stable\s+\*\*0\.14\.0\*\*\s+is published/i);
       assert.match(document, /0\.13\.x/);
-      assert.doesNotMatch(document.slice(0, 3200), /current stable channel remains\s+\*\*0\.10\.0|checkout prepares the\s+\*\*0\.12\.0 stable candidate/i);
+      assert.doesNotMatch(document.slice(0, 3200), /current stable channel remains\s+\*\*0\.10\.0|checkout prepares the\s+\*\*0\.14\.0 stable candidate/i);
     }
     const contributing = read("CONTRIBUTING.md");
     assert.match(contributing, /Feature pull requests target `prerelease\/0\.13\.x`/i);
