@@ -1,25 +1,53 @@
-# #215 implementation package
+# #215 Reply Capture (completed-reply copy panel)
 
-The author confirmed a 14-document boundary for PR #216: this entry index and the 13 implementation inputs, with history preserved separately. Run remains deferred. [Scope and archive record](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215), [unchanged source handoff](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-6729431831).
+**Status: shipped in 0.13.0 through 0.13.3; installed qualification pending.** The panel shows the last assistant reply from a managed Claude Code session and copies commands, code and file/folder paths exactly. Selected direction: [maintainer decision, 2026-11-19](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7009882768). Tracker: [#215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215). Open follow-up: [#289](https://github.com/glitchwerks/vscode-claude-workspaces/issues/289) (keyboard and command access), [#291](https://github.com/glitchwerks/vscode-claude-workspaces/issues/291) (installed qualification and results record), [#293](https://github.com/glitchwerks/vscode-claude-workspaces/issues/293) (this documentation update).
 
-## Start here: implementation
+The user-facing description is in [Copy from a Claude reply](../../user-guide.md#copy-from-a-claude-reply). This directory holds the design record.
 
-Read [the main design and P0–P4 plan](implementation/design_draft.md), then use [the handoff procedure](implementation/documentation-handoff.md) and its [exact 13-input manifest](implementation/implementation-inputs.json). The manifest's Ready record selects an immutable source commit; this index and the archive are not D0 inputs.
+## What shipped
 
-| Input group | Package files |
+Each claim cites the code that implements it.
+
+| Behavior | Source |
 |---|---|
-| Main design and implementation phases | [Design](implementation/design_draft.md) |
-| Behavior contracts | [Capture channel](implementation/capture-channel-contract.md), [native provenance](implementation/capture-provenance-contract.md), [companion projection and controls](implementation/companion-view-contract.md), [literal path copying](implementation/path-copy-contract.md) |
-| Authored test inputs and outcomes | [Channel](implementation/evidence/capture-channel-cases.json), [view](implementation/evidence/companion-view-cases.json), [paths](implementation/evidence/path-copy-cases.json), [C4 native mapping](implementation/evidence/c4-adapter-cases.json) |
-| Decisions and handoff | [Technical choices](implementation/technical_choices.md), [handoff](implementation/documentation-handoff.md), [manifest](implementation/implementation-inputs.json) |
-| Native source evidence and its limits | [Preserved declarations and receipt projections](implementation/evidence/c4-native-evidence.md) |
+| Capture is the Claude Code `Stop` hook field `last_assistant_message`, relayed by the existing attention hook script to a loopback HTTP server. The script is PowerShell, so capture is Windows-only. | `media/attention/report-activity.ps1` (`Publish-StopReply`); `src/attention/attentionChannel.ts` (non-win32 returns `disabled`) |
+| The server listens on an ephemeral `127.0.0.1` port, accepts `POST /stop` with a per-launch 64-hex bearer token, caps the body at 896 KiB and times out at 2 s. | `src/companion/stopReplyCapture.ts` |
+| Port and token reach only the owning launch through two environment variables. Injection requires an owned `--settings` launch and an observed Claude Code version of 2.1.47 or later; otherwise the launch is unchanged. | `src/companion/stopReplyPreparation.ts` (`supportsStopReplyVersion`, `createStopReplyPreparation`) |
+| One in-memory reply per launch (at most 16 bindings). Text is retired when the launch closes or changes. A hook call with no usable text records a `gap` and keeps any earlier reply. Sub-agent Stop events (`agent_id` present) are ignored. | `src/companion/stopReplyCapture.ts` (`bind`, `refresh`, `admit`) |
+| `SavedReplyController` owns display and copy for the selected launch. Copy uses the original source slice, not rendered text. Import reads the clipboard once. Limits: 128 KiB source, 2 MiB display payload, 32 KiB Review value. | `src/companion/savedReply.ts`; `src/panel/savedReplyProtocol.ts` (`savedReplyLimits`) |
+| Command, code and path extraction. Clear paths get **Copy path**; uncertain paths get **Review path**. | `src/companion/companionContent.ts`; [path contract](implementation/path-copy-contract.md) |
+| Panel UI: captured reply is titled "Last captured reply"; manual import is titled "Imported reply — unverified". Review is an editable dialog whose Cancel leaves the clipboard unchanged. The Raw button (labelled "Respond in terminal" while a session is waiting) returns to the native terminal. | `src/panel/webview/companion/savedReplyView.ts`, `copyPreview.ts`, `replyContent.ts` |
+| Host/webview messages and the display decoder. | `src/panel/savedReplyProtocol.ts`, `src/panel/replyDisplayDecoder.ts` |
+| Manual import: the user copies one reply with `/copy` (or selects part of `/export`) and chooses **Import copied reply**. | `src/companion/savedReply.ts` (`import`); [user guide](../../user-guide.md#copy-from-a-claude-reply) |
 
-This is **13 files: 8 Markdown / 5 JSON**. Local package links stay within this set. Historical source citations use immutable Git URLs, so review archives are not copied into the implementation worktree. [Manifest](implementation/implementation-inputs.json).
+## Deferred or not built
 
-## Historical context
+Run, Run again, C2, direct panel answers and permission controls, streaming, executed-tool capture, transcript history, and capture outside local Windows VS Code. Questions, permissions and Escape stay in the native CLI through Raw. [Decision](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-7009882768). Keyboard and command access to the panel is pending in #289. No installed results exist yet; #291 owns running the procedure below and recording results.
 
-The separately retained [history index](https://github.com/glitchwerks/vscode-claude-workspaces/blob/a6539b5c72cc5ed45126a6c924fa926fc9cfe10a/docs/designs/215/history/README.md) describes the 65 preserved concept/review/experiment files. It includes the [approved concept](https://github.com/glitchwerks/vscode-claude-workspaces/blob/a6539b5c72cc5ed45126a6c924fa926fc9cfe10a/docs/designs/215/history/concepts_brief.md), the [latest pre-separation review](https://github.com/glitchwerks/vscode-claude-workspaces/blob/a6539b5c72cc5ed45126a6c924fa926fc9cfe10a/docs/designs/215/history/reviews/2026-11-08-exit-bootstrap/consolidated_review_report.md), earlier rounds and deferred proposals. Those records describe their original checkpoints; they do not override the active package. They are retained on [archive branch codex/archive-215-design-history-20261108](https://github.com/glitchwerks/vscode-claude-workspaces/tree/codex/archive-215-design-history-20261108/docs/designs/215/history) at immutable commit a6539b5c72cc5ed45126a6c924fa926fc9cfe10a. Keep that archive ref: its ancestry also preserves the original sources cited by the implementation package. [Archive decision](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215).
+## File map
 
-Run, Run again, C2 and direct companion responses remain deferred. Subscription-backed CLI/private files, copying with full explanations, native Variant A, Escape and Raw remain selected. [Current scope](implementation/design_draft.md#non-goals), [author instruction](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215#issuecomment-6729431831). No runtime implementation or qualification is included in this reorganization.
+Current design record, under `docs/designs/215/`:
 
-The Ready record continues to pin the same 13 implementation inputs at a6539b5c72cc5ed45126a6c924fa926fc9cfe10a; those blobs and earlier Ready records are unchanged. Artifact context: git ls-tree HEAD -- docs/designs/215/implementation/implementation-inputs.json docs/designs/215/history/README.md at that commit verifies the package and separately retained archive.
+| File | Role |
+|---|---|
+| [implementation/design_draft.md](implementation/design_draft.md) | Design as shipped |
+| [implementation/technical_choices.md](implementation/technical_choices.md) | Tradeoffs and what remains unverified |
+| [implementation/path-copy-contract.md](implementation/path-copy-contract.md) | Literal path extraction and Review rules (still current) |
+| [implementation/documentation-handoff.md](implementation/documentation-handoff.md) | Index of current and historical inputs |
+| [implementation/evidence/path-copy-cases.json](implementation/evidence/path-copy-cases.json) | Authored path vectors P01-P29; current expectations, not run results |
+| [../../manual-verification/215-companion.md](../../manual-verification/215-companion.md) | Installed verification procedure and results template |
+
+Superseded and historical. They describe the removed private-file capture, C4 execution feed and view protocol, whose code was deleted in PR #295 (commit cdd3664, issue #292). The markdown files carry a supersession banner. They are kept as a record and do not govern the shipped design.
+
+| File | Role |
+|---|---|
+| [implementation/capture-channel-contract.md](implementation/capture-channel-contract.md) | Private-file capture channel |
+| [implementation/capture-provenance-contract.md](implementation/capture-provenance-contract.md) | C4 command-provenance contract |
+| [implementation/companion-view-contract.md](implementation/companion-view-contract.md) | Old view/action protocol |
+| [implementation/evidence/c4-native-evidence.md](implementation/evidence/c4-native-evidence.md) | Preserved native field evidence |
+| `implementation/evidence/c4-adapter-cases.json` | Historical vectors (JSON, no banner possible) |
+| `implementation/evidence/capture-channel-cases.json` | Historical vectors (JSON) |
+| `implementation/evidence/companion-view-cases.json` | Historical vectors (JSON). `test/fixtures/companion/copy-cases.json` cites its path and commit as provenance text only; no test reads the file |
+| `implementation/implementation-inputs.json` | Manifest of the earlier private-file input package |
+
+The previous complete package is preserved at [c6c07c9](https://github.com/glitchwerks/vscode-claude-workspaces/blob/c6c07c9d59d954290b36f371e78f5ab12a2284de/docs/designs/215/README.md). Earlier concept and review history is on the [archive branch](https://github.com/glitchwerks/vscode-claude-workspaces/tree/codex/archive-215-design-history-20261108/docs/designs/215/history).

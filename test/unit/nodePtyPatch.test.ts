@@ -11,7 +11,9 @@ const { patchNodePty } = loadModule(path.resolve("scripts/patch-node-pty.js")) a
 };
 const dependencyDirectory = path.dirname(loadModule.resolve("node-pty/package.json"));
 
-describe("pinned Windows PTY cleanup patch", () => {
+describe("pinned Windows PTY cleanup patch", function () {
+  // Windows runners can stall on filesystem work well past the 2s default (#277).
+  this.timeout(10_000);
   it("is idempotent on the installed dependency", () => {
     const agentPath = path.join(dependencyDirectory, "lib/windowsPtyAgent.js");
     const workerPath = path.join(dependencyDirectory, "lib/worker/conoutSocketWorker.js");
@@ -33,7 +35,10 @@ describe("pinned Windows PTY cleanup patch", () => {
   it("rejects unexpected source without changing either file", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pty-patch-"));
     try {
-      fs.cpSync(dependencyDirectory, directory, { recursive: true });
+      fs.mkdirSync(path.join(directory, "lib/worker"), { recursive: true });
+      for (const file of ["package.json", "lib/windowsPtyAgent.js", "lib/worker/conoutSocketWorker.js"]) {
+        fs.copyFileSync(path.join(dependencyDirectory, file), path.join(directory, file));
+      }
       const agentPath = path.join(directory, "lib/windowsPtyAgent.js");
       const workerPath = path.join(directory, "lib/worker/conoutSocketWorker.js");
       fs.appendFileSync(workerPath, "\n// Unexpected dependency content\n");

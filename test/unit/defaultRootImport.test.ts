@@ -159,40 +159,31 @@ describe("automatic default-root imports", () => {
   it("saves the selected import policy without inserting implicit edges into directed imports", async () => {
     const state = new InMemoryMemento();
     let initial: boolean | undefined;
-    const picker = {
-      chooseDefaultRoot: async () => "beta",
-      chooseDefaultRootImport: async (value: boolean) => { initial = value; return false; },
-      chooseImports: async () => []
+    const editor = {
+      edit: async (_roots: unknown, current: WorkspaceConfig, save: (value: WorkspaceConfig) => Promise<WorkspaceConfig>) => {
+        initial = current.autoDefaultRootImport;
+        return save({ ...current, autoDefaultRootImport: false, defaultRootOverride: "beta" });
+      }
     };
-    const config = await new SetupController(new ConfigurationStore(state, () => undefined), picker).configure(roots);
+    const config = await new SetupController(new ConfigurationStore(state, () => undefined), editor).configure(roots);
     assert.equal(initial, true);
     assert.deepEqual(config, { schemaVersion: 2, autoDefaultRootImport: false, configuredRoots: ids,
       defaultRootOverride: "beta", importsByRoot: { alpha: [], beta: [], gamma: [] } });
     assert.deepEqual(state.storedValue(), config);
   });
 
-  it("retains an existing configuration when the new policy prompt is dismissed", async () => {
+  it("retains an existing configuration when the editor is dismissed", async () => {
     const state = new InMemoryMemento(migrated);
-    let importsRequested = false;
-    const picker = {
-      chooseDefaultRoot: async () => "gamma",
-      chooseDefaultRootImport: async () => undefined,
-      chooseImports: async () => { importsRequested = true; return []; }
-    };
-    const result = await new SetupController(new ConfigurationStore(state, () => undefined), picker).configure(roots);
-    assert.equal(importsRequested, false);
+    const result = await new SetupController(new ConfigurationStore(state, () => undefined),
+      { edit: async () => undefined }).configure(roots);
     assert.deepEqual(result, migrated);
     assert.deepEqual(state.storedValue(), migrated);
   });
 
-  it("disables automatic imports when initial setup is dismissed at the policy prompt", async () => {
+  it("disables automatic imports when initial setup is dismissed", async () => {
     const state = new InMemoryMemento();
-    const picker = {
-      chooseDefaultRoot: async () => "beta",
-      chooseDefaultRootImport: async () => undefined,
-      chooseImports: async () => { assert.fail("dismissed setup must stop collecting imports"); }
-    };
-    const controller = new SetupController(new ConfigurationStore(state, () => undefined), picker);
+    const controller = new SetupController(new ConfigurationStore(state, () => undefined),
+      { edit: async () => undefined });
     const result = await controller.ensureConfigured(roots);
     assert.deepEqual(result, configuration(false));
     assert.deepEqual(await controller.ensureConfigured(roots), result);
@@ -202,12 +193,13 @@ describe("automatic default-root imports", () => {
   it("preserves directed imports when the automatic policy is switched off", async () => {
     const current = configuration(true, "beta", { alpha: ["beta", "gamma"], beta: ["gamma"], gamma: [] });
     const state = new InMemoryMemento(current);
-    const picker = {
-      chooseDefaultRoot: async () => "beta",
-      chooseDefaultRootImport: async (initial: boolean) => { assert.equal(initial, true); return false; },
-      chooseImports: async (_source: unknown, _targets: unknown, initial: readonly string[]) => initial
+    const editor = {
+      edit: async (_roots: unknown, draft: WorkspaceConfig, save: (value: WorkspaceConfig) => Promise<WorkspaceConfig>) => {
+        assert.equal(draft.autoDefaultRootImport, true);
+        return save({ ...draft, autoDefaultRootImport: false });
+      }
     };
-    const result = await new SetupController(new ConfigurationStore(state, () => undefined), picker).configure(roots);
+    const result = await new SetupController(new ConfigurationStore(state, () => undefined), editor).configure(roots);
     assert.deepEqual(result, { ...current, autoDefaultRootImport: false });
     assert.deepEqual(state.storedValue(), result);
     assert.equal(current.autoDefaultRootImport, true);

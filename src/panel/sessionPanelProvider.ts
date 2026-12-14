@@ -1,7 +1,13 @@
-import { randomBytes } from "node:crypto";
+import { SavedReplyController } from "../companion/savedReply";
+import type { ManagedCaptureIdentity } from "../companion/companionTypes";
+import type { StopReplySource } from "../companion/stopReplyCapture";
+import type { SavedReplyCaptureStatus, SavedReplyDisplay, SavedReplyWebviewMessage } from "./savedReplyProtocol";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import * as vscode from "vscode";
 import type { ComposerStore } from "../composer/composerStore";
+import type { WorkspaceSetupRoot } from "../config/setupController";
+import type { WorkspaceConfig } from "../config/workspaceConfig";
 import type { RecoveryCursor } from "../composer/composerTypes";
 import type { ComposerHostMessage, ComposerWebviewMessage } from "./composerProtocol";
 import type { PanelFailureReason } from "../logging/outputLogger";
@@ -10,10 +16,12 @@ import { createTerminalProbeTracker } from "../diagnostics/terminalProbe";
 
 import {
   decodeWebviewMessage,
+  savedReplySessionIdentity,
   type HostMessage,
-  type SessionSidebarPosition,
+  type ResumableSessionView,
   type TerminalFontMetrics,
   type TerminalFocusResult,
+  type WorkspaceConfigurationMessage,
   type WebviewMessage
 } from "./protocol";
 import type { ResumableSessionSnapshot } from "../sessions/resumableSessionStore";
@@ -56,6 +64,9 @@ export interface SessionPanelResumableSource {
   readonly onDidChangeSessions: vscode.Event<readonly ResumableSessionSnapshot[]>;
 }
 
+type VisibleSavedSession = ResumableSessionSnapshot & Pick<ResumableSessionView, "forgetOnly">;
+type ConversationCheckResult = "present" | "absent" | "unknown";
+
 /** Validated intents the panel may request without process-level access. */
 export interface SessionPanelActions {
   input(
@@ -70,6 +81,7 @@ export interface SessionPanelActions {
   newInFolder(): void | PromiseLike<void>;
   resumeSession(claudeSessionId: string): void | PromiseLike<void>;
   forgetSession(claudeSessionId: string): void | PromiseLike<void>;
+  forgetDraft?(claudeSessionId: string): void | PromiseLike<void>;
   closeSession(sessionId: SessionId): void | PromiseLike<void>;
   restartFresh(sessionId: SessionId): void | PromiseLike<void>;
   previousSession(): void | PromiseLike<void>;
@@ -79,6 +91,10 @@ export interface SessionPanelActions {
 
 /** Dependencies for rendering and operating the constrained session panel. */
 export interface SessionPanelProviderDependencies {
+  readonly stopReplies?: {
+    readonly source: StopReplySource;
+    readonly targetFor: (sessionId: string) => Readonly<ManagedCaptureIdentity> | undefined;
+  };
   readonly composer?: {
     readonly store: Pick<ComposerStore,"recoveryPage"|"getRecoverable"|"onDidChangeRecovery">;
     handle(message: ComposerWebviewMessage): PromiseLike<void>;
@@ -87,17 +103,16 @@ export interface SessionPanelProviderDependencies {
   };
   readonly terminalDiagnostics?: TerminalDiagnosticCapture;
   readonly diagnosticNow?: () => number;
-  readonly checkConversationEligibility?: (sessionId: string) => PromiseLike<"present" | "absent" | "unknown">;
+  readonly checkConversationEligibility?: (sessionId: string) => PromiseLike<ConversationCheckResult>;
+  readonly checkAlternateTranscript?: (sessionId: string, configDirectory: string) => PromiseLike<ConversationCheckResult>;
   readonly extensionUri: vscode.Uri;
   readonly sessions: SessionPanelSessionSource;
   readonly resumableSessions: SessionPanelResumableSource;
   readonly actions: SessionPanelActions;
   readonly terminalFont: TerminalFontMetrics;
-  readonly sessionDetailsInitiallyExpanded?: boolean;
-  readonly getSidebarPosition?: () => unknown;
-  readonly getSidebarInitiallyExpanded?: () => unknown;
   readonly readClipboardText?: () => PromiseLike<string>;
-  readonly openExternal?: (uri: vscode.Uri) => PromiseLike<boolean>;
+  readonly writeClipboardText?: (text: string) => PromiseLike<void>;
+  readonly openExternal?: (url: string) => PromiseLike<boolean>;
   readonly requestSessionName?: (
     options: vscode.InputBoxOptions
   ) => PromiseLike<string | undefined>;
@@ -108,12 +123,20 @@ export interface SessionPanelProviderDependencies {
 
 /** Provides the Claude-only webview panel from immutable session state and validated intents. */
 export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+  private workspaceConfiguration: {
+    readonly snapshot: Extract<WorkspaceConfigurationMessage, { type: "workspaceConfigurationOpen" }>;
+    readonly save: (config: WorkspaceConfig) => Promise<WorkspaceConfig>;
+    readonly resolve: (config: WorkspaceConfig | undefined) => void;
+    saving: boolean;
+    invalidated: boolean;
+  } | undefined;
   private readonly providerSubscriptions: vscode.Disposable[] = [];
   private readonly viewSubscriptions: vscode.Disposable[] = [];
   private view: vscode.WebviewView | undefined;
+  private messageSubscription: vscode.Disposable | undefined;
   private visible: boolean | undefined;
   private sessions = new Map<SessionId, ManagedSessionSnapshot>();
-  private resumableSessions: readonly ResumableSessionSnapshot[] = [];
+  private resumableSessions: readonly ResumableSessionView[] = [];
   private readonly recentOutput = new Map<SessionId, string>();
   private readonly discardingOutputLine = new Set<SessionId>();
   private activeSessionId: SessionId | undefined;
@@ -123,11 +146,19 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   private eligibilityRefreshPending = false;
   private eligibilityRetry: ReturnType<typeof setTimeout> | undefined;
   private ready = false;
+  private readonly savedReply: SavedReplyController;
+  private savedReplyDocumentId: string | undefined;
+  private savedReplyRequestId = 0;
+  private stopReplyUpdateId = 0;
+  private stopReplyProjection: {
+    readonly identity: string;
+    readonly generation: string | undefined;
+    readonly status: SavedReplyCaptureStatus;
+    readonly sequence: number | undefined;
+  } | undefined;
   private recoveryRevision = 0;
   private recoveryStoreRevision: number | undefined;
   private readonly recoveryCursors = new Set<string>();
-  private sidebarPosition: SessionSidebarPosition = "right";
-  private renderedSidebarPosition: SessionSidebarPosition = "right";
   private readonly readyDocumentIds = new Set<string>();
   private pasteQueue: Promise<void> = Promise.resolve();
   private diagnosticDocumentId: string | undefined;
@@ -141,6 +172,10 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   private readonly retiredDiagnosticSessions = new Map<string, number>();
 
   constructor(private readonly dependencies: SessionPanelProviderDependencies) {
+    this.savedReply = new SavedReplyController({
+      readText: () => dependencies.readClipboardText?.() ?? vscode.env.clipboard.readText(),
+      writeText: text => dependencies.writeClipboardText?.(text) ?? vscode.env.clipboard.writeText(text)
+    });
     this.diagnosticNow = dependencies.diagnosticNow ?? (() => performance.now());
     this.outputProbes = createTerminalProbeTracker({ now: this.diagnosticNow,
       activeSessionId: () => this.activeSessionId,
@@ -155,6 +190,10 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       dependencies.sessions.onDidReceiveData((event) => this.handleSessionData(event)),
       dependencies.resumableSessions.onDidChangeSessions(() => this.updateResumableSessions())
     );
+    const captureSubscription = dependencies.stopReplies?.source.onDidChange(sessionId => {
+      if (sessionId === this.activeSessionId) this.publishStopReply();
+    });
+    if (captureSubscription !== undefined) this.providerSubscriptions.push(captureSubscription);
   }
 
   /** Configures a resolved view with local resources, nonce CSP, and the closed protocol listener. */
@@ -168,7 +207,6 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     this.view = webviewView;
     this.updateWaitingBadge();
     this.reportVisibility(webviewView.visible);
-    const viewGeneration = ++this.viewGeneration;
     this.ready = false;
     this.readyDocumentIds.clear();
     this.updateResumableSessions();
@@ -177,24 +215,26 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       enableScripts: true,
       localResourceRoots: [this.dependencies.extensionUri]
     };
-    webviewView.webview.html = this.renderHtml(webviewView.webview);
+    this.installDocument(webviewView);
     const visibilitySubscription = webviewView.onDidChangeVisibility?.(() => {
       if (this.view === webviewView) {
         this.reportVisibility(webviewView.visible);
         if (webviewView.visible) {
           this.updateResumableSessions();
+          if (this.workspaceConfiguration !== undefined) {
+            this.post(this.workspaceConfiguration.snapshot);
+          }
         }
+        // Hiding keeps the pending configuration draft alive; showing re-posts it above.
       }
     });
     if (visibilitySubscription !== undefined) {
       this.viewSubscriptions.push(visibilitySubscription);
     }
     this.viewSubscriptions.push(
-      webviewView.webview.onDidReceiveMessage((message: unknown) => {
-        this.handleWebviewMessage(message, viewGeneration);
-      }),
       webviewView.onDidDispose(() => {
         if (this.view === webviewView) {
+          this.cancelWorkspaceConfiguration();
           this.dependencies.composer?.viewDisposed();
           this.resetTerminalDiagnostics();
           this.reportVisibility(false);
@@ -210,6 +250,80 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     );
   }
 
+  /** Replace only the HTML-owned listener; view visibility and disposal remain installed. */
+  private installDocument(webviewView: vscode.WebviewView): void {
+    this.resetSavedReplyDocument();
+    const generation = ++this.viewGeneration;
+    this.messageSubscription?.dispose();
+    this.ready = false;
+    this.readyDocumentIds.clear();
+    this.messageSubscription = webviewView.webview.onDidReceiveMessage((message: unknown) => {
+      this.handleWebviewMessage(message, generation);
+    });
+    webviewView.webview.html = this.renderHtml(webviewView.webview);
+  }
+
+  /** Opens workspace configuration in this view after its renderer is ready. */
+  editWorkspaceConfiguration(
+    roots: readonly WorkspaceSetupRoot[],
+    config: WorkspaceConfig,
+    save: (config: WorkspaceConfig) => Promise<WorkspaceConfig>
+  ): Promise<WorkspaceConfig | undefined> {
+    this.cancelWorkspaceConfiguration();
+    this.view?.show(false);
+    return new Promise((resolve) => {
+      this.workspaceConfiguration = {
+        snapshot: {
+          type: "workspaceConfigurationOpen",
+          requestId: randomUUID(),
+          roots: roots.map(({ id, label }) => ({ id, label })),
+          config
+        },
+        save, resolve, saving: false, invalidated: false
+      };
+      this.post(this.workspaceConfiguration.snapshot);
+    });
+  }
+
+  /** Discards the current draft when its view or folder snapshot is retired. */
+  cancelWorkspaceConfiguration(): void {
+    const editor = this.workspaceConfiguration;
+    if (editor !== undefined) {
+      if (editor.saving) {
+        editor.invalidated = true;
+      } else {
+        this.finishWorkspaceConfiguration(editor.snapshot.requestId);
+      }
+    }
+  }
+
+  private finishWorkspaceConfiguration(requestId: string, config?: WorkspaceConfig): void {
+    const editor = this.workspaceConfiguration;
+    if (editor?.snapshot.requestId === requestId) {
+      this.workspaceConfiguration = undefined;
+      editor.resolve(config);
+      this.post({ type: "workspaceConfigurationClose", requestId });
+    }
+  }
+
+  private async saveWorkspaceConfiguration(requestId: string, config: WorkspaceConfig): Promise<void> {
+    const editor = this.workspaceConfiguration;
+    if (editor?.snapshot.requestId !== requestId || editor.saving) {
+      return;
+    }
+    editor.saving = true;
+    try {
+      this.finishWorkspaceConfiguration(requestId, await editor.save(config));
+    } catch {
+      editor.saving = false;
+      if (editor.invalidated || this.view === undefined || !this.view.visible) {
+        this.cancelWorkspaceConfiguration();
+      } else {
+        this.post({ type: "workspaceConfigurationError", requestId });
+      }
+    }
+  }
+
   /** Refocuses a live selected terminal even when selecting it did not change session state. */
   focusSession(sessionId: SessionId): void {
     if (
@@ -222,18 +336,9 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     this.post({ type: "focusSession", sessionId });
   }
 
-  /** Applies placement preferences without rebuilding the webview or its terminals. */
-  refreshSidebarPosition(): void {
-    const position = this.dependencies.getSidebarPosition?.() === "left" ? "left" : "right";
-    if (position === this.sidebarPosition) {
-      return;
-    }
-    this.sidebarPosition = position;
-    this.post({ type: "sidebarPositionChanged", position });
-  }
-
   /** Releases panel subscriptions without touching the session or PTY lifecycle. */
   dispose(): void {
+    this.cancelWorkspaceConfiguration();
     this.dependencies.composer?.viewDisposed();
     this.resetTerminalDiagnostics();
     this.reportVisibility(false);
@@ -342,6 +447,9 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
 
   /** Releases listeners owned by the current webview resolution. */
   private disposeViewSubscriptions(): void {
+    this.resetSavedReplyDocument();
+    this.messageSubscription?.dispose();
+    this.messageSubscription = undefined;
     for (const subscription of this.viewSubscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -373,12 +481,6 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       "webview",
       "index.css"
     ));
-    const sessionDetailsInitiallyExpanded =
-      this.dependencies.sessionDetailsInitiallyExpanded !== false;
-    this.sidebarPosition = this.dependencies.getSidebarPosition?.() === "left" ? "left" : "right";
-    this.renderedSidebarPosition = this.sidebarPosition;
-    const sidebarInitiallyExpanded = this.dependencies.getSidebarInitiallyExpanded?.() !== false;
-
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -389,9 +491,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
 <title>Claude Workspaces</title>
 </head>
 <body>
-<main id="app" aria-label="Claude sessions" data-session-details-initially-expanded="${
-  sessionDetailsInitiallyExpanded
-}" data-session-sidebar-position="${this.sidebarPosition}" data-session-sidebar-initially-expanded="${sidebarInitiallyExpanded}"></main>
+<main id="app" aria-label="Claude sessions"></main>
 <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
@@ -399,6 +499,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
 
   /** Rejects malformed messages and forwards only allow-listed intents to injected host actions. */
   private handleWebviewMessage(message: unknown, viewGeneration: number): void {
+    if (viewGeneration !== this.viewGeneration) return;
     const decoded = decodeWebviewMessage(message);
     if (!decoded.ok) {
       this.log("invalid-message");
@@ -443,6 +544,17 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   ): (() => void | PromiseLike<void>) | undefined {
     if(message.type.startsWith("composer"))return ()=>this.handleComposerMessage(message as ComposerWebviewMessage);
     switch (message.type) {
+      case "savedReplyImport":
+      case "savedReplyCopy":
+        return () => this.handleSavedReply(message, viewGeneration);
+      case "workspaceConfigurationSave":
+        return () => this.saveWorkspaceConfiguration(message.requestId, message.config);
+      case "workspaceConfigurationCancel":
+        return () => {
+          if (this.workspaceConfiguration?.snapshot.requestId === message.requestId) {
+            this.cancelWorkspaceConfiguration();
+          }
+        };
       case "terminalDiagnosticsStopped":
         return () => {
           const pending = this.diagnosticStop;
@@ -505,9 +617,16 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       case "newInFolder":
         return () => this.dependencies.actions.newInFolder();
       case "resumeSession":
-        return () => this.dependencies.actions.resumeSession(message.claudeSessionId);
+        return () => {
+          const saved = this.resumableSessions.find((session) => session.claudeSessionId === message.claudeSessionId);
+          if (!saved?.forgetOnly && !saved?.forgetPending) {
+            return this.dependencies.actions.resumeSession(message.claudeSessionId);
+          }
+        };
       case "forgetSession":
         return () => this.dependencies.actions.forgetSession(message.claudeSessionId);
+      case "forgetDraft":
+        return () => this.dependencies.actions.forgetDraft?.(message.claudeSessionId);
       case "closeSession":
         return () => this.dependencies.actions.closeSession(message.sessionId);
       case "restartFresh":
@@ -519,6 +638,93 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       case "configureWorkspace":
         return () => this.dependencies.actions.configureWorkspace();
     }
+  }
+
+  private resetSavedReplyDocument(documentId?: string): void {
+    this.savedReplyDocumentId = documentId;
+    this.savedReplyRequestId = 0;
+    this.stopReplyUpdateId = 0;
+    this.stopReplyProjection = undefined;
+    this.savedReply.select(undefined);
+  }
+
+  private syncSavedReplySelection(): void {
+    const session = this.activeSessionId === undefined ? undefined : this.sessions.get(this.activeSessionId);
+    const identity = this.savedReplyDocumentId === undefined ? undefined : savedReplySessionIdentity(session);
+    if (this.stopReplyProjection?.identity !== identity) this.stopReplyProjection = undefined;
+    this.savedReply.select(identity);
+  }
+
+  /** Project only the launch selected by the host and already sent to the current webview. */
+  private publishStopReply(): void {
+    const capture = this.dependencies.stopReplies;
+    const sessionId = this.activeSessionId;
+    const documentId = this.savedReplyDocumentId;
+    if (!capture || !sessionId || !documentId || !this.ready || !this.view ||
+        this.dependencies.sessions.activeSessionId !== sessionId) return;
+
+    const session = this.sessions.get(sessionId);
+    const identity = savedReplySessionIdentity(session);
+    const liveSession = this.dependencies.sessions.sessions.find(item => item.id === sessionId);
+    if (identity === undefined || identity !== savedReplySessionIdentity(liveSession)) return;
+
+    const target = capture.targetFor(sessionId);
+    const belongsToSession = target?.sessionId === sessionId && target.claudeSessionId === session?.claudeSessionId;
+    const generation = belongsToSession ? target.generation : undefined;
+    const state = belongsToSession ? capture.source.stateFor(target) : undefined;
+    const status = state?.status ?? "unavailable";
+    const sequence = state?.reply?.sequence;
+    const previous = this.stopReplyProjection;
+    if (previous?.identity === identity && previous.generation === generation && previous.status === status &&
+        previous.sequence === sequence) return;
+
+    let reply: SavedReplyDisplay | null | undefined;
+    if (previous?.identity === identity &&
+        (previous.generation !== generation || (previous.status !== "unavailable" && state === undefined)) &&
+        this.savedReply.clearCapture()) reply = null;
+
+    const latest = state?.reply;
+    let displayStatus: SavedReplyCaptureStatus = status;
+    if (latest !== undefined && (status === "captured" || status === "gap")) {
+      const projected = this.savedReply.capture(identity, latest.sequence, latest.text);
+      if (projected.status === "captured") reply = projected.reply;
+      if (projected.status === "invalid") displayStatus = "gap";
+    } else if (status === "captured") {
+      displayStatus = "gap";
+    }
+
+    this.stopReplyProjection = {identity, generation, status, sequence};
+    this.post({
+      type: "savedReplyCaptured", documentId, sessionId, identity, updateId: ++this.stopReplyUpdateId,
+      status: displayStatus, ...(reply === undefined ? {} : {reply})
+    });
+  }
+
+  private async handleSavedReply(message: SavedReplyWebviewMessage, viewGeneration: number): Promise<void> {
+    const identity = savedReplySessionIdentity(this.sessions.get(message.sessionId));
+    const isCurrent = (): boolean => identity !== undefined && this.ready &&
+      this.viewGeneration === viewGeneration && this.savedReplyDocumentId === message.documentId &&
+      this.activeSessionId === message.sessionId && this.dependencies.sessions.activeSessionId === message.sessionId &&
+      savedReplySessionIdentity(this.sessions.get(message.sessionId)) === identity &&
+      savedReplySessionIdentity(this.dependencies.sessions.sessions.find(item => item.id === message.sessionId)) === identity;
+    if (!isCurrent() || message.requestId <= this.savedReplyRequestId) return;
+    this.savedReplyRequestId = message.requestId;
+    const envelope = {documentId: message.documentId, sessionId: message.sessionId, requestId: message.requestId};
+    if (message.type === "savedReplyImport") {
+      const result = await this.savedReply.import();
+      if (!isCurrent()) return;
+      if (result.status !== "imported") {
+        this.post({type: "savedReplyFeedback", ...envelope, status: result.status});
+      } else if (this.savedReply.reply !== result.reply) {
+        this.post({type: "savedReplyFeedback", ...envelope, status: "stale"});
+      } else {
+        this.post({type: "savedReplyImported", ...envelope, reply: result.reply});
+      }
+      return;
+    }
+    this.publishStopReply();
+    const status = await this.savedReply.copy(message.replyId, message.targetId, message.editedValue);
+    if (isCurrent()) this.post({type: "savedReplyFeedback", ...envelope, status});
   }
 
   /** Prompts for and applies a presentation-only name to a still-live session. */
@@ -566,12 +772,12 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     ) {
       return;
     }
-    const uri = parseExternalWebUri(candidate);
-    if (uri === undefined) {
-      return;
-    }
-    const opened = await (this.dependencies.openExternal?.(uri) ?? vscode.env.openExternal(uri));
-    if (!opened) {
+    const url = validateExternalWebUrl(candidate);
+    if (url === undefined) return;
+    if (this.dependencies.openExternal === undefined) {
+      // Passing a string preserves percent-encoded query values through VS Code.
+      await vscode.commands.executeCommand("vscode.open", url);
+    } else if (!await this.dependencies.openExternal(url)) {
       this.log("external-open-failed");
     }
   }
@@ -618,7 +824,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     }
     if (this.diagnosticDocumentId !== undefined && this.diagnosticDocumentId !== documentId) { this.resetTerminalDiagnostics(); }
     this.diagnosticDocumentId = documentId;
-    this.refreshSidebarPosition();
+    if (documentId !== this.savedReplyDocumentId) this.resetSavedReplyDocument(documentId);
+    this.syncSavedReplySelection();
     this.ready = true;
     if (documentId !== undefined) {
       this.readyDocumentIds.add(documentId);
@@ -630,9 +837,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       activeSessionId: this.activeSessionId,
       terminalFont: this.dependencies.terminalFont
     });
-    if (this.sidebarPosition !== this.renderedSidebarPosition) {
-      this.post({ type: "sidebarPositionChanged", position: this.sidebarPosition });
-    }
+    this.publishStopReply();
     for (const sessionId of this.sessions.keys()) {
       const data = this.recentOutput.get(sessionId);
       if (data !== undefined) {
@@ -641,6 +846,9 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       }
     }
     this.refreshTerminalDiagnostics();
+    if (this.workspaceConfiguration !== undefined) {
+      this.post(this.workspaceConfiguration.snapshot);
+    }
     if(documentId!==undefined && this.dependencies.composer!==undefined){
       void Promise.resolve(this.dependencies.composer.ready()).catch(()=>this.log("action-failed"));
       this.invalidateRecovery();
@@ -719,6 +927,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       this.activeSessionId = activeSessionId;
       this.post({ type: "activeSessionChanged", activeSessionId });
     }
+    this.syncSavedReplySelection();
+    this.publishStopReply();
     this.updateResumableSessions();
     if ([...previous.keys()].some((id) => !next.has(id))) {
       this.scheduleEligibilityRetry();
@@ -740,8 +950,14 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     }
     // Newly discovered candidates stay hidden until checked. Already checked rows remain
     // stable during refresh, while forgotten and live records disappear immediately.
-    const retained = new Set(this.resumableSessions.map((session) => session.claudeSessionId));
-    this.publishResumableSessions(next.filter((session) => retained.has(session.claudeSessionId)));
+    const retained = new Map(this.resumableSessions.map((session) => [session.claudeSessionId, session]));
+    this.publishResumableSessions(next.flatMap((session): VisibleSavedSession[] => {
+      const previous = retained.get(session.claudeSessionId);
+      if (session.forgetPending || previous !== undefined) {
+        return previous?.forgetOnly && !session.forgetPending ? [{ ...session, forgetOnly: true }] : [session];
+      }
+      return [];
+    }));
     if (this.view === undefined) {
       return;
     }
@@ -765,20 +981,30 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     generation: number,
     check: NonNullable<SessionPanelProviderDependencies["checkConversationEligibility"]>
   ): Promise<void> {
-    const eligible: ResumableSessionSnapshot[] = [];
+    const eligible: VisibleSavedSession[] = [];
+    const checkAlternate = this.dependencies.checkAlternateTranscript;
     for (const session of candidates) {
-      let result: "present" | "absent" | "unknown";
-      try {
-        result = await check(session.claudeSessionId);
-      } catch {
-        // Do not log thrown filesystem/parser errors: they could contain transcript text.
-        result = "unknown";
+      if (session.forgetPending) {
+        eligible.push(session);
+        continue;
       }
+      const result = await checkEligibility(() => check(session.claudeSessionId));
       if (generation !== this.eligibilityGeneration) {
         return;
       }
       if (result !== "absent") {
         eligible.push(session);
+      } else if (session.transcriptConfigDirectory === null) {
+        eligible.push({ ...session, forgetOnly: true });
+      } else if (checkAlternate !== undefined && typeof session.transcriptConfigDirectory === "string") {
+        const directory = session.transcriptConfigDirectory;
+        const alternate = await checkEligibility(() => checkAlternate(session.claudeSessionId, directory));
+        if (generation !== this.eligibilityGeneration) {
+          return;
+        }
+        if (alternate !== "absent") {
+          eligible.push({ ...session, forgetOnly: true });
+        }
       }
     }
     if (generation === this.eligibilityGeneration) {
@@ -796,18 +1022,29 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   }
 
   /** Publishes changed eligible metadata only, leaving the persistence store untouched. */
-  private publishResumableSessions(next: readonly ResumableSessionSnapshot[]): void {
+  private publishResumableSessions(next: readonly VisibleSavedSession[]): void {
     if (next.length === this.resumableSessions.length && next.every((session, index) => {
       const previous = this.resumableSessions[index]!;
       return session.claudeSessionId === previous.claudeSessionId &&
         session.displayName === previous.displayName && session.rootId === previous.rootId &&
         session.rootLabel === previous.rootLabel && session.rootPath === previous.rootPath &&
-        session.createdAt === previous.createdAt && session.lastLaunchedAt === previous.lastLaunchedAt;
+        session.createdAt === previous.createdAt && session.lastLaunchedAt === previous.lastLaunchedAt &&
+        session.forgetPending === previous.forgetPending && session.forgetOnly === previous.forgetOnly;
     })) {
       return;
     }
-    this.resumableSessions = next;
-    this.post({ type: "resumableSessionsChanged", sessions: next });
+    this.resumableSessions = next.map((session) => ({
+      claudeSessionId: session.claudeSessionId,
+      displayName: session.displayName,
+      rootId: session.rootId,
+      rootLabel: session.rootLabel,
+      rootPath: session.rootPath,
+      createdAt: session.createdAt,
+      lastLaunchedAt: session.lastLaunchedAt,
+      ...(session.forgetPending ? { forgetPending: session.forgetPending } : {}),
+      ...(session.forgetOnly ? { forgetOnly: session.forgetOnly } : {})
+    }));
+    this.post({ type: "resumableSessionsChanged", sessions: this.resumableSessions });
     this.invalidateRecovery();
   }
 
@@ -860,7 +1097,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       catch{this.invalidateRecovery();return;}
       if(cursor===undefined){this.recoveryCursors.clear();this.recoveryStoreRevision=page.revision;}
       const live=new Set([...this.sessions.values()].map(session=>session.claudeSessionId));
-      const eligible=new Set(this.resumableSessions.map(session=>session.claudeSessionId));
+      const eligible=new Set(this.resumableSessions.filter(session=>!session.forgetOnly).map(session=>session.claudeSessionId));
       const rows=page.rows.filter(row=>!live.has(row.claudeSessionId));
       const nextCursor:RecoveryCursor|undefined=page.nextCursor===undefined?undefined:{...page.nextCursor,revision:this.recoveryRevision};
       if(nextCursor!==undefined)this.recoveryCursors.add(nextCursor.afterUuid);
@@ -906,6 +1143,15 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   }
 }
 
+/** Filesystem and parser errors must not hide a saved entry or enter logs. */
+async function checkEligibility(check: () => PromiseLike<ConversationCheckResult>): Promise<ConversationCheckResult> {
+  try {
+    return await check();
+  } catch {
+    return "unknown";
+  }
+}
+
 /** Compares complete snapshot values so session state changes reach the webview. */
 function sameSession(left: ManagedSessionSnapshot, right: ManagedSessionSnapshot): boolean {
   return left.id === right.id &&
@@ -927,7 +1173,7 @@ function sameSession(left: ManagedSessionSnapshot, right: ManagedSessionSnapshot
 }
 
 /** Accepts only canonical absolute HTTP(S) URLs from the untrusted webview boundary. */
-function parseExternalWebUri(candidate: string): vscode.Uri | undefined {
+function validateExternalWebUrl(candidate: string): string | undefined {
   if (candidate.trim() !== candidate) {
     return undefined;
   }
@@ -936,11 +1182,12 @@ function parseExternalWebUri(candidate: string): vscode.Uri | undefined {
     if (
       (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
       parsed.hostname.length === 0 ||
+      parsed.username.length !== 0 || parsed.password.length !== 0 ||
       !/^https?:\/\//iu.test(candidate)
     ) {
       return undefined;
     }
-    return vscode.Uri.parse(parsed.href, true);
+    return parsed.href;
   } catch {
     return undefined;
   }

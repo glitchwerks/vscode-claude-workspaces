@@ -1,23 +1,41 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import ts from "typescript";
 
 type Handler = (api: unknown, event: Record<string, unknown>, next: (event: unknown) => Promise<unknown>) => Promise<unknown>;
 
+function assertLiteralRegistrations(filename: string, source: string): void {
+  const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "on") {
+      const name = node.arguments[0];
+      assert.ok(name && ts.isStringLiteral(name), filename + " must register hooks with literal event names");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+}
+
 async function harness(withRetry = false) {
   const reporter = await readFile("media/attention/hooks/register.js", "utf8");
-  const helper = await readFile("media/attention/hooks/completionRetry.js", "utf8");
-  const composer = (await readFile("media/attention/hooks/composer.js", "utf8"))
-    .replace("export function register(on)", "function registerComposer(on)")
-    .replaceAll("export async function", "async function");
-  const source = reporter.replace('import { createCompletionRetry } from "./completionRetry.js";', helper)
-    .replace('import { register as registerComposer, startComposer, stopComposer } from "./composer.js";', composer);
+  assertLiteralRegistrations("register.js", reporter);
+  const modules = new Map<string,string>();
+  for (const name of ["completionRetry.js","composer.js"]) {
+    const source = await readFile("media/attention/hooks/"+name, "utf8");
+    assertLiteralRegistrations(name, source);
+    assert.equal(/(?:from\s*|import\s*)["']\./.test(source),false,"unexpected relative helper import");
+    modules.set("./"+name, "data:text/javascript;base64,"+Buffer.from(source).toString("base64")+"#"+Math.random());
+  }
+  const source = reporter.replace(/from (["'])(\.[^"']+)\1/g, (_match, _quote, name:string) => {
+    const url=modules.get(name);assert.ok(url,"unexpected relative entry import "+name);return 'from "'+url+'"';
+  });
+  assert.equal(/from\s*["']\./.test(source),false,"unresolved relative entry import");
   const load = new Function("url", "return import(url)") as (url: string) => Promise<{ register(on: unknown): void }>;
   const module = await load(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${Math.random()}`);
   const handlers = new Map<string, Handler>();
   module.register((event: string, handler: Handler) => {
-    const previous = handlers.get(event);
-    handlers.set(event, previous === undefined ? handler : (api, value, next) =>
-      handler(api, value, rewritten => previous(api, rewritten as Record<string, unknown>, next)));
+    assert.equal(handlers.has(event), false, "duplicate hook event " + event);
+    handlers.set(event, handler);
   });
   const publications: Array<{ argv: string[]; options: { stdin: string; timeoutMs: number } }> = [];
   const environment = new Map<string, string>();
@@ -33,11 +51,11 @@ async function harness(withRetry = false) {
       return { cancel() { timer.cancelled = true; } };
     } } : undefined,
     plugin: { root: "C:/extension path/media/attention" },
-    session: { id: async () => {
+    session: { version: async () => "synthetic", id: async () => {
       if (controls.throwSession) { throw new Error("private session error"); }
       return controls.sessionId;
     } },
-    env: { set: async (name: string, value: string) => {
+    env: { get: async (name:string) => environment.get(name), set: async (name: string, value: string) => {
       if (controls.throwEnv) { throw new Error("private environment error"); }
       environment.set(name, value);
     } },
@@ -351,6 +369,22 @@ describe("confirmed attention completion mod", () => {
     assert.deepEqual(h.publications.map(({ options }) => JSON.parse(options.stdin)), [
       { session_id: "session-1", completion_reporter_ready: true, hook_event_name: "SubagentStart", agent_id: "agent-1" },
       { session_id: "session-1", completion_reporter_ready: true, hook_event_name: "TurnComplete", agent_id: "agent-1", completion_reason: "refusal", is_aborted: false }
+    ]);
+  });
+});
+
+describe("shipped native attention entry", () => {
+  it("registers only the Composer and completion hooks with literal event names", async () => {
+    const { handlers } = await harness();
+    assert.deepEqual([...handlers.keys()].sort(), [
+      "classic.SessionStart",
+      "classic.SubagentStart",
+      "command.run",
+      "prompt.edit",
+      "prompt.submit",
+      "session.end",
+      "session.start",
+      "turn.complete"
     ]);
   });
 });

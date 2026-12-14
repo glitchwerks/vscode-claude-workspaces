@@ -2,6 +2,169 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-13
+
+Prepared stable candidate; **not published** (#300). Full promotion of the exact
+published 0.13.4 product snapshot at `7888e90236e82eeb8ace92d46fbea7356c4b2710`
+to the Marketplace stable channel for Windows x64. Stable 0.12.0 remains the
+published stable version until approved publication. This release combines the
+0.13.0 through 0.13.4 testing prerelease changes below; the 0.13.x sections that
+follow retain their original prerelease notes (#215, #220).
+
+### Added
+
+- Show the last captured Claude reply in eligible local Windows sessions. Copy
+  commands and paths directly, review uncertain matches before copying, or
+  import a reply manually when capture is unavailable (#243, #245).
+- Open plain and Markdown HTTP(S) links in Reply Capture through VS Code (#260).
+- Trace Prompt Editor draft saves, why Claude keeps the native input, and Claude
+  Backspace overrides alongside the extension's default VS Code shortcuts (#258).
+
+### Changed
+
+- Give the raw terminal more room in both dock positions. The bottom bar
+  switches between Prompt Editor and Reply Capture, with one pane open at a
+  time (#248, #249).
+- Share the header between live session tabs and the actions. Show **Sessions**
+  only when tabs overflow, and keep the active tab visible whenever it fits.
+  Recover draft-only sessions through **Actions → Restore Draft…** (#253, #254).
+- Open **Resume Session…** from **Actions**. Search by name or folder, see the
+  full launch path, or forget a saved session using the row's **×** (#248, #249).
+- **Forget Session** can permanently delete the saved Claude transcript after
+  confirmation and offers a retry if cleanup is interrupted (#274).
+- Configure Workspace now opens a single dialog with saved selections, searchable
+  automatic imports, and controls to clear imports for one folder or the entire
+  workspace (#278).
+- Document which activity hooks Claude Code skips in managed sessions (#262).
+
+### Fixed
+
+- Right-align New Session, Actions, and Configure. Open Launch Details in a
+  popup on the left below the terminal header and hide its trigger when there
+  is no active session (#250, #251, #252).
+- Keep Editor drafts responsive while typing and autosave after one idle second;
+  preserve session, hide, close and send flushes (#228).
+- Complete native-prompt transfers when Editor first opens during session startup,
+  without requiring a hide/reopen. Preserve transfers across same-session
+  metadata refreshes and retain newer Editor or terminal edits (#227).
+- Open terminal hyperlinks emitted as OSC 8 with Ctrl+Click through VS Code
+  (#259).
+- Preserve native Claude drafts when Claude exposes a paste marker in place of
+  the original text (#258).
+- Keep the full file search together when typing an `@` reference in Prompt
+  Editor while workspace results are loading (#261).
+- Clear the matching Claude draft after Prompt Editor saves it, even when
+  Backspace is remapped or the Claude keybindings file is unreadable (#258).
+- Resume the current Claude conversation after running `/clear` in a managed session (#272).
+- Keep terminal text aligned during partial redraws in classic and fullscreen
+  mode (#56).
+- After `/clear`, automatic reply capture follows the new conversation instead
+  of reporting it unavailable (refs #288).
+
+Known open items remain open and are not waived by this preparation: physical
+keyboard/layout/native queue acceptance (#145), original typing and rendering
+failures (#180, #56), broader activity/notification qualification and the
+recurring macOS watcher concern (#158, #183), and the `/clear` reply-capture
+follow-up (#288). Dispositions are recorded in #215.
+
+## [0.13.4] - 2026-12-12
+
+### Changed
+
+- Configure Workspace now opens a single dialog with saved selections, searchable
+  automatic imports, and controls to clear imports for one folder or the entire
+  workspace (#278).
+
+### Fixed
+
+- After `/clear`, automatic reply capture follows the new conversation instead
+  of reporting it unavailable (refs #288).
+
+## [0.13.3] - 2026-12-04
+
+### Added
+
+- Trace Claude Backspace overrides alongside the extension's default VS Code
+  shortcuts for opening Prompt Editor (#258).
+
+### Changed
+
+- **Forget Session** can permanently delete the saved Claude transcript after
+  confirmation and offers a retry if cleanup is interrupted (#274).
+
+### Fixed
+
+- Clear the matching Claude draft after Prompt Editor saves it, even when
+  Backspace is remapped or the Claude keybindings file is unreadable (#258).
+- Resume the current Claude conversation after running `/clear` in a managed session (#272).
+- Keep terminal text aligned during partial redraws in classic and fullscreen
+  mode (#56).
+
+## [0.13.2] - 2026-11-26
+
+### Added
+
+- Trace Prompt Editor draft saves and why Claude keeps the native input (#258).
+- Open plain and Markdown HTTP(S) links in Reply Capture through VS Code (#260).
+
+### Changed
+
+- Document which activity hooks Claude Code skips in managed sessions (#262).
+
+### Fixed
+
+- Open terminal hyperlinks emitted as OSC 8 with Ctrl+Click through VS Code
+  (#259).
+- Preserve native Claude drafts when Claude exposes a paste marker in place of
+  the original text (#258).
+- Keep the full file search together when typing an `@` reference in Prompt
+  Editor while workspace results are loading (#261).
+
+## [0.13.1] - 2026-11-22
+
+### Changed
+
+- Give the raw terminal more room in both dock positions. The bottom bar
+  switches between Prompt Editor and Reply Capture, with one pane open at a
+  time (#248, #249).
+- Share the header between live session tabs and the actions. Show **Sessions**
+  only when tabs overflow, and keep the active tab visible whenever it fits.
+  Recover draft-only sessions through **Actions → Restore Draft…** (#253, #254).
+- Open **Resume Session…** from **Actions**. Search by name or folder, see the
+  full launch path, or forget a saved session using the row's **×** (#248, #249).
+
+### Fixed
+
+- Right-align New Session, Actions, and Configure. Open Launch Details in a
+  popup on the left below the terminal header and hide its trigger when there
+  is no active session (#250, #251, #252).
+
+## [0.13.0] - 2026-11-21
+
+First [testing prerelease](https://github.com/glitchwerks/vscode-claude-workspaces/releases/tag/v0.13.0)
+on the registered 0.13.x line (#220).
+The copying companion (#215) is the primary feature. Run, Run again, C2 and direct
+companion answers remain deferred.
+
+### Added
+
+- Show the last captured Claude reply in eligible local Windows sessions. Copy
+  commands and paths directly, review uncertain matches before copying, or
+  import a reply manually when capture is unavailable (#243, #245).
+
+### Changed
+
+- Initialize version 0.13.0 and the `prerelease/0.13.x` packaging source branch
+  from the reviewed main release authority (#220).
+
+### Fixed
+
+- Keep Editor drafts responsive while typing and autosave after one idle second;
+  preserve session, hide, close and send flushes (#228).
+- Complete native-prompt transfers when Editor first opens during session startup,
+  without requiring a hide/reopen. Preserve transfers across same-session
+  metadata refreshes and retain newer Editor or terminal edits (#227).
+
 ## [0.12.0] - 2026-11-05
 
 > Published as stable 0.12.0; the [publication receipt](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185)

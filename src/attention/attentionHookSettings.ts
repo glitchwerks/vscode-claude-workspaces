@@ -29,6 +29,7 @@ export async function writeAttentionHookSettings(
       hooks: Object.freeze([commandHook])
     })]),
     Stop: Object.freeze([Object.freeze({ hooks: Object.freeze([commandHook]) })]),
+    SessionStart: Object.freeze([Object.freeze({ matcher: "clear", hooks: Object.freeze([commandHook]) })]),
     SessionEnd: Object.freeze([Object.freeze({ hooks: Object.freeze([commandHook]) })])
   });
   await writeFile(settingsPath, `${JSON.stringify({ hooks }, undefined, 2)}\n`, {

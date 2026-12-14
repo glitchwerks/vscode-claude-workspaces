@@ -9,7 +9,7 @@ import type { ComposerStore } from "./composerStore";
 import {
   SAVE_DEBOUNCE_MS, MAX_DRAFT_UTF8_BYTES,
   type ClaudeComposerAdapter, type ComposerCapability, type ComposerLayout, type ComposerTarget,
-  type DraftState, type SavedComposerSession, type SaveResult, type SubmitRequest, type SubmitResult
+  type DraftImportReason, type DraftImportSave, type DraftState, type NativeDraftClearFailure, type SavedComposerSession, type SaveResult, type SubmitRequest, type SubmitResult
 } from "./composerTypes";
 
 export interface ComposerSessionContext {
@@ -27,6 +27,7 @@ export interface ComposerControllerOptions {
   readonly validateRestore:(source:SavedComposerSession)=>Promise<boolean>;
   readonly launchRestore:(source:SavedComposerSession)=>Promise<ComposerSessionContext|undefined>;
   readonly onAccepted?:(request:SubmitRequest)=>void;
+  readonly onDraftImport?: (save: DraftImportSave, reason: DraftImportReason, sessionId: string) => void;
 }
 interface Working {
   readonly target:ComposerTarget;
@@ -49,23 +50,29 @@ export class ComposerController implements vscode.Disposable {
   private readonly submissions=new Map<string,{fingerprint:string;promise:Promise<SubmitResult>}>();
   private readonly sendChains=new Map<string,Promise<unknown>>();
   private readonly uncertainties=new Map<string,number>();
-  private readonly restorations=new Map<string,Promise<void>>();
+  private readonly restorations=new Map<string,Promise<ComposerTarget>>();
   private readonly imports=new Map<string,Promise<void>>();
   private visibilityEpoch=0;
   private active:ComposerCapability|undefined;
   private visible=true;
   private disposed=false;
   private selectionEpoch=0;
+  private selectionRequest=0;
 
   constructor(private readonly options:ComposerControllerOptions) {}
 
-  async select(sessionId:string,generation:string):Promise<ComposerCapability> {
+  async select(sessionId:string,generation:string,allowNativeImport:boolean|(()=>boolean)=true):Promise<ComposerCapability> {
     if (!isCanonicalUuid(generation) || !sessionId) { throw new TypeError("Invalid composer live identity."); }
-    const epoch=++this.selectionEpoch;
+    const request=++this.selectionRequest;
+    // Metadata/document refreshes of the same launch do not change input ownership.
+    const selected=this.active;
+    const sameSelection=selected?.status==="available" && selected.target.sessionId===sessionId
+      && selected.target.generation===generation && selected.target.claudeSessionId===this.options.resolveSession(sessionId)?.claudeSessionId;
+    if(!sameSelection)this.selectionEpoch++;
     // Persist in the background; tab selection uses the authoritative in-memory drafts.
     void this.flush().catch(()=>undefined);
     await Promise.resolve();
-    if(this.disposed || epoch!==this.selectionEpoch)return {status:"unavailable",sessionId,generation,reason:"unsupported-identity"};
+    if(this.disposed || request!==this.selectionRequest)return {status:"unavailable",sessionId,generation,reason:"unsupported-identity"};
     const context=this.options.resolveSession(sessionId);
     if (this.disposed || context?.generation!==generation || !isCanonicalUuid(context.claudeSessionId)
       || this.options.store.isForgotten(context.claudeSessionId)) {
@@ -86,13 +93,14 @@ export class ComposerController implements vscode.Disposable {
         ...(stored!==undefined && stored.draft.revision>cached.session.draft.revision ? {draft:stored.draft} : {}),
         recent:this.options.store.getRecoverable(target.claudeSessionId)?.recent ?? Object.freeze([])});
     }
-    this.active={status:"available",target};this.hydrate();void this.importNativeDraft();return this.active;
+    this.active={status:"available",target};this.hydrate();
+    if(typeof allowNativeImport==="function"?allowNativeImport():allowNativeImport)void this.importNativeDraft();return this.active;
   }
 
   get capability():ComposerCapability|undefined {return this.active;}
   async clearSelection():Promise<void> {
-    const epoch=++this.selectionEpoch;await this.flush();
-    if(this.disposed || epoch!==this.selectionEpoch)return;
+    const request=++this.selectionRequest;this.selectionEpoch++;await this.flush();
+    if(this.disposed || request!==this.selectionRequest)return;
     this.active=undefined;const documentId=this.options.documentId();
     if(documentId!==undefined)this.emit({type:"composerReset",documentId});
   }
@@ -150,19 +158,45 @@ export class ComposerController implements vscode.Disposable {
     const key=target.claudeSessionId+":"+target.generation;const existing=this.imports.get(key);if(existing!==undefined)return existing;
     const original=current.session.draft,selectionEpoch=this.selectionEpoch,visibilityEpoch=this.visibilityEpoch;
     const unchanged=()=>this.options.documentId()===documentId && this.visible && this.selectionEpoch===selectionEpoch && this.visibilityEpoch===visibilityEpoch && this.current(target,true)!==undefined && this.options.resolveSession(target.sessionId)?.canSubmit===true;
+    const trace = (save: DraftImportSave, reason: DraftImportReason): void => {
+      try { this.options.onDraftImport?.(save, reason, target.sessionId); } catch { /* Diagnostics are best effort. */ }
+    };
     const operation=(async()=>{
       const native=await this.options.adapter.readDraft!(target);
-      if(native===undefined || native.text.length===0 || !unchanged() || !sameDraft(this.current(target,true)!.session.draft,original))return;
+      if (native === undefined) { trace("not-attempted", "native-read-unavailable"); return; }
+      if (native.text.length === 0) return;
+      if (!unchanged() || !sameDraft(this.current(target,true)!.session.draft,original)) {
+        trace("not-attempted", "editor-changed");
+        return;
+      }
+      // Claude exposes the placeholder in the prompt box without the stored paste body.
+      if (/\[Pasted text #\d+(?: \+\d+ lines?)?\]/u.test(native.text)) {
+        trace("not-attempted", "paste-placeholder");
+        this.emit({ type: "composerImportStatus", target, revision: original.revision, status: "incomplete" });
+        return;
+      }
       const imported:DraftState={revision:original.revision+1,text:native.text,selection:{anchor:native.cursor,head:native.cursor}};
-      if(!validComposerDraft(imported) || Buffer.byteLength(native.text,"utf8")>MAX_DRAFT_UTF8_BYTES)return;
+      if (!validComposerDraft(imported) || Buffer.byteLength(native.text, "utf8") > MAX_DRAFT_UTF8_BYTES) {
+        trace("not-attempted", "invalid-draft");
+        return;
+      }
       const saving=this.updateDraft(target,imported);this.hydrate();
       await this.save(target.claudeSessionId);
       const saved=await saving;
-      if(saved!=="saved"){this.emit({type:"composerImportStatus",target,revision:imported.revision,status:"unsaved"});return;}
+      if (saved !== "saved") {
+        trace(saved, "save-failed");
+        this.emit({type:"composerImportStatus",target,revision:imported.revision,status:"unsaved"});
+        return;
+      }
       // The durable copy owns the text; moving its caret does not invalidate that copy.
       const copyCurrent=()=>unchanged() && this.current(target,true)!.session.draft.text===imported.text;
-      if(!copyCurrent())return;
-      let cleared=false;try{cleared=await this.options.adapter.clearDraft!(target,native,copyCurrent);}catch{/* The saved editor copy and native source remain reviewable. */}
+      if (!copyCurrent()) { trace(saved, "editor-changed"); return; }
+      let cleared = false;
+      let clearFailure: NativeDraftClearFailure = "clear-unconfirmed";
+      try {
+        cleared = await this.options.adapter.clearDraft!(target, native, copyCurrent, reason => { clearFailure = reason; });
+      } catch { /* The host has no confirmation that the native input changed. */ }
+      trace(saved, cleared ? "cleared" : clearFailure);
       const current=this.current(target,true)?.session.draft;
       const revision=current?.text===imported.text?current.revision:imported.revision;
       this.emit({type:"composerImportStatus",target,revision,status:cleared?"moved":"retained"});
@@ -195,12 +229,45 @@ export class ComposerController implements vscode.Disposable {
     this.working.delete(uuid);await forgetting;
   }
 
-  restoreDraft(uuid:string,expectedRevision:number):Promise<void> {
+  restoreDraft(uuid:string,expectedRevision:number):Promise<ComposerTarget> {
     const existing=this.restorations.get(uuid);if(existing!==undefined)return existing;
     const operation=this.performRestore(uuid,expectedRevision);
     this.restorations.set(uuid,operation);
     void operation.finally(()=>{this.restorations.delete(uuid);}).catch(()=>undefined);
     return operation;
+  }
+
+  /** Carries a saved, unsent draft to the same PTY's next conversation when its editor is untouched. */
+  async carryForwardDraft(sourceUuid: string, destination: ComposerSessionContext): Promise<void> {
+    const destinationUuid = destination.claudeSessionId;
+    const source = this.options.store.get(sourceUuid);
+    const recoverable = this.options.store.getRecoverable(sourceUuid);
+    if (!isCanonicalUuid(destinationUuid) || !source?.draft.text || recoverable !== source ||
+        source.rootId !== destination.rootId || source.rootPath !== destination.rootPath) {
+      return;
+    }
+    const empty: DraftState = { revision: 0, text: "", selection: { anchor: 0, head: 0 } };
+    const untouched = (): boolean => {
+      const current = this.options.resolveSession(destination.sessionId);
+      const working = this.working.get(destinationUuid);
+      return !this.disposed && current?.claudeSessionId === destinationUuid &&
+        current.generation === destination.generation &&
+        (working === undefined || sameDraft(working.session.draft, empty));
+    };
+    const destinationUnchanged = (): boolean =>
+      untouched() && this.options.store.getRecoverable(destinationUuid) === undefined;
+    if (!destinationUnchanged()) {
+      return;
+    }
+    await this.options.store.transferDraft(sourceUuid, {
+      claudeSessionId: destinationUuid,
+      rootId: destination.rootId,
+      rootPath: destination.rootPath,
+      displayName: destination.displayName,
+      draft: source.draft,
+      recent: []
+    }, source.draft.revision, destinationUnchanged, "copy");
+    this.adoptStoredDraft(destinationUuid, untouched);
   }
 
   async flush():Promise<void> {
@@ -277,7 +344,7 @@ export class ComposerController implements vscode.Disposable {
     }
     this.emit({type:"composerSubmitResult",target,result});return result;
   }
-  private async performRestore(uuid:string,expectedRevision:number):Promise<void> {
+  private async performRestore(uuid:string,expectedRevision:number):Promise<ComposerTarget> {
     await this.flush();
     const source=this.options.store.getRecoverable(uuid);
     if(!isCanonicalUuid(uuid) || source?.draft.revision!==expectedRevision)throw new Error("Composer draft revision changed.");
@@ -298,6 +365,10 @@ export class ComposerController implements vscode.Disposable {
     };
     await this.options.store.transferDraft(uuid,{claudeSessionId:destinationUuid,rootId:destination.rootId,rootPath:destination.rootPath,displayName:destination.displayName,draft:source.draft,recent:[]},expectedRevision,destinationUnchanged);
     this.working.delete(uuid);
+    this.adoptStoredDraft(destinationUuid, destinationUnchanged);
+    return { sessionId: destination.sessionId, claudeSessionId: destinationUuid, generation: destination.generation };
+  }
+  private adoptStoredDraft(destinationUuid: string, destinationUnchanged: () => boolean): void {
     const working=this.working.get(destinationUuid);const stored=this.options.store.get(destinationUuid);
     if(working!==undefined && stored!==undefined && destinationUnchanged()){
       working.session=stored;

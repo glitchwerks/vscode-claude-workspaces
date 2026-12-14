@@ -142,6 +142,7 @@ describe("composer activation composition",()=>{
     await writeFile(path.join(root.fsPath,"present.ts"),"// Synthetic reference fixture\n");
     await writeFile(path.join(root.fsPath,"hidden","present.ts"),"");await writeFile(path.join(imported.fsPath,"private","present.ts"),"");
     const state=new ComposerMemento();let context:vscode.ExtensionContext|undefined;
+    const originalClaudeConfig=process.env.CLAUDE_CONFIG_DIR;
     const open=async()=>{
       const bindings=new Map<string,ComposerTarget>();const prepared:string[]=[];
       const adapter:ManagedClaudeComposerAdapter={prepareLaunch:async(spec,target,version)=>{assert.equal(version,"2.1.299");prepared.push(target.sessionId);bindings.set(target.sessionId,target);return spec;},isAvailable:target=>bindings.get(target.sessionId)?.generation===target.generation,
@@ -149,6 +150,8 @@ describe("composer activation composition",()=>{
       const ptys=new FakeManagedPtyFactory();const handlers=new Map<string,()=>unknown>();const commands:string[]=[];const contexts=new Map<string,unknown>();let provider:vscode.WebviewViewProvider|undefined;let nextId=0;
       context={subscriptions:[],workspaceState:state,globalStorageUri:root,extensionUri:vscode.Uri.file(path.resolve(__dirname,"../../.."))} as unknown as vscode.ExtensionContext;
       const dependencies:ExtensionActivationDependencies & {composerAdapter:ManagedClaudeComposerAdapter}={composerAdapter:adapter,ptyFactory:ptys,
+        notifications:{showWarningMessage:async()=>undefined,showErrorMessage:async()=>undefined,
+          showModalWarningMessage:async(_message,_detail,action)=>action},
         logger:new OutputLogger({name:"Composer test",append:()=>{},appendLine:()=>{},replace:()=>{},clear:()=>{},hide:()=>{},show:()=>{},dispose:()=>{}}),
         createClaudeSessionId:()=>uuid(++nextId),claudeCapabilities:{get:async()=>({sessionPersistence:true,settingsFile:true,completionReporter:"available",version:"2.1.299"})},
         attentionHost:{platform:"win32",processId:process.pid},attentionNotifications:{notify:()=>{}},
@@ -171,6 +174,7 @@ describe("composer activation composition",()=>{
       return {api,ptys,handlers,commands,contexts,prepared,posted,received,hydration,wait,async close(){await deactivate();context!.subscriptions.forEach(item=>item.dispose());context=undefined;received.dispose();disposed.dispose();}};
     };
     try{
+      process.env.CLAUDE_CONFIG_DIR=path.join(directory,"test-claude");
       const h=await open();await h.api.launchController.launch({rootMode:"default"});await h.wait(()=>h.hydration()?.capability.status==="available");
       const first=h.hydration()!;assert.equal(first.capability.status,"available");if(first.capability.status!=="available")throw Error("missing identity");
       h.received.fire({type:"composerFocusChanged",target:first.capability.target,documentId:doc,focused:true,pickerFocused:false,viewFocused:true});
@@ -204,6 +208,7 @@ describe("composer activation composition",()=>{
       const forgotten=new ComposerStore(state);assert.equal(forgotten.get(uuid(1)),undefined,"Forget from recovery notifications must also remove composer state");forgotten.dispose();await next.close();
     }finally{
       await deactivate();context?.subscriptions.forEach(item=>item.dispose());
+      if(originalClaudeConfig===undefined)delete process.env.CLAUDE_CONFIG_DIR;else process.env.CLAUDE_CONFIG_DIR=originalClaudeConfig;
       assert.equal(path.dirname(directory),path.resolve(tmpdir()));assert.ok(path.basename(directory).startsWith("claude-composer-activation-"));await rm(directory,{recursive:true,force:true});
     }
   });
