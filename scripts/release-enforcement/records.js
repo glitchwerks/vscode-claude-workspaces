@@ -350,13 +350,13 @@ async function validateMaintenance(repo, state, approval, github, mainCommit = s
   }
   if (!isAncestor(repo, earliest, main)) { fail("E_MAINTENANCE", "Stable baseline is not in main history"); }
   const commits = git(repo, ["rev-list", "--first-parent", "--reverse", `${earliest}..${main}`]).toString("ascii").trim().split("\n").filter(Boolean);
-  // #303: commits touching only paths in the recorded baselineDrift need no hotfix registration.
+  const scopes = new Map(commits.map(commit => [commit, diffScope(repo, resolveCommit(repo, `${commit}^`), commit).changes]));
+  const candidates = commits.filter(commit => scopes.get(commit).length > 0);
+  const merges = await github.maintenanceBetween(earliest, main, candidates);
+  // #303: after the baseline, a commit touching only recorded drift paths and not identified as a stable-line merge needs no hotfix registration.
   const driftPaths = new Set((approval.baselineDrift?.changes ?? []).map(change => change.path));
-  const productCommits = commits.filter(commit => {
-    const { changes } = diffScope(repo, resolveCommit(repo, `${commit}^`), commit);
-    return changes.length > 0 && !(driftPaths.size > 0 && changes.every(change => driftPaths.has(change.path)));
-  });
-  const merges = await github.maintenanceBetween(earliest, main, productCommits);
+  const productCommits = candidates.filter(commit => !(driftPaths.size > 0 && isAncestor(repo, approval.baseline.commit, commit) &&
+    !merges.some(value => value.mergeCommit === commit) && scopes.get(commit).every(change => driftPaths.has(change.path))));
   for (const commit of productCommits) {
     const parent = resolveCommit(repo, `${commit}^`);
     const merge = merges.find(value => value.mergeCommit === commit);
