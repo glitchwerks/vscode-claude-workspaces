@@ -64,7 +64,7 @@ through a separate pull request. See the
 [versioning policy](docs/versioning-policy.md) for the active branch and
 promotion process.
 
-The active development integration branch is `prerelease/0.13.x` (#220).
+The active development integration branch is `prerelease/0.15.x` (#308).
 
 Keep each pull request scoped to one issue. Describe the user-visible behavior,
 include the validation commands you ran, and link the issue. Add a changelog
@@ -95,10 +95,10 @@ build dependencies; no CDN assets are needed by the session panel. Composer UI
 tests run with the existing unit-test command; real keyboard/rebinding checks run
 in the VS Code host.
 
-Feature pull requests target `prerelease/0.13.x` (#220). Stable 0.12.0 was
+Feature pull requests target `prerelease/0.15.x` (#308). Stable 0.12.0 was
 published from the validated 0.11.3 snapshot (#217). Use `npm run package:stable`
 for an even-minor package and `npm run package:prerelease` for an odd-minor package.
-The prerelease source package sets `vsce.githubBranch` to `prerelease/0.13.x`.
+The prerelease source package sets `vsce.githubBranch` to `prerelease/0.13.x`. It moves to `prerelease/0.15.x` at 0.15.0 initialization.
 Main retains the published stable package identity. See
 [GitHub Releases](https://github.com/glitchwerks/vscode-claude-workspaces/releases)
 for published builds.
@@ -192,7 +192,7 @@ and publication sequence runs against that immutable tag.
 The active prerelease line carries the release-policy authority synchronized from
 protected main under issue #157. CI runs the policy tests, and the native
 Release Guard validates each PR using the protected-main workflow. Feature PRs
-target prerelease/0.13.x; main uses its required merge queue. Publication must
+target prerelease/0.15.x; main uses its required merge queue. Publication must
 match current main-owned scripts, workflows, policy data and executable policy
 tests. See [versioning policy](docs/versioning-policy.md) for approval and
 forward-port commands.

@@ -2,7 +2,8 @@
 
 Stable **0.14.0** is published from the validated 0.13.4 prerelease.
 This guide covers its shipped session, prompt-composer and diagnostic features.
-The **0.13.x** development line remains the active pre-release line.
+The **0.15.x** line (#308) is now the active development line; it has no published
+build yet. The latest testing prerelease remains 0.13.4 (0.13.x).
 Remaining physical and reliability acceptance is tracked in
 [#215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215);
 the previous stable 0.12.0 publication receipt remains in [#217](https://github.com/glitchwerks/vscode-claude-workspaces/issues/217#issuecomment-6673727185).

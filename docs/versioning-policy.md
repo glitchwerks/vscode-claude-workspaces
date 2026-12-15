@@ -24,9 +24,10 @@ stable baseline for the 0.14.0 promotion was `v0.12.0`.
 Latest published testing prerelease: `0.13.4`
 ([release](https://github.com/glitchwerks/vscode-claude-workspaces/releases/tag/v0.13.4); #297; #300).
 
-Active development pre-release line: `0.13.x` (#220), on
-`prerelease/0.13.x`. Publishing stable 0.14.0 does not retire that line or
-register a subsequent line. The copying
+Active development pre-release line: `0.15.x` (#308), on
+`prerelease/0.15.x`. After stable 0.14.0 was published, 0.15.x was registered
+(#308) and 0.13.x was retired as a development line; its published tags,
+including `v0.13.4` (the source of stable 0.14.0), remain historical. The copying
 companion (#215) is the primary feature of the promoted snapshot. Run, Run again,
 C2 and direct companion answers remain deferred.
 
@@ -88,7 +89,7 @@ a pre-release line increment the odd-minor patch version.
 
 `main` contains the current stable even-minor line. New features for the next
 odd-minor line branch from and return to `prerelease/MAJOR.MINOR.x` through
-squash-merged pull requests. The active development branch is `prerelease/0.13.x` (#220).
+squash-merged pull requests. The active development branch is `prerelease/0.15.x` (#308).
 
 Stable maintenance fixes use `hotfix/MAJOR.MINOR.PATCH` from `main` and return through an issue-linked, separately approved pull request (#157).
 
@@ -336,7 +337,7 @@ normalization. Separately approved exceptions bind their exact product/test
 scope. Recovery 0.8.1 adds only the approved settings compatibility exception to
 the published 0.7.2 snapshot. Later features and corrections were retained in
 the 0.9.x pre-release line during that recovery (#155, PR #156). New development
-now targets the registered 0.13.x line (#220).
+now targets the registered 0.15.x line (#308).
 
 The guard uses a native organization workflow rule scoped to this repository and
 selecting `.github/workflows/release-guard.yml` from protected main. It reads

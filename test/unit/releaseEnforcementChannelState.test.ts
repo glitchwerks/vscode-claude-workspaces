@@ -57,9 +57,9 @@ describe("current release-channel authority", () => {
       assert.equal(isPolicyOnlyChange(fixture.repo, assets, product), false);
     } finally { fixture.remove(); }
   });
-  it("registers 0.13.x while preserving the stable package until feature-route initialization", () => {
+  it("registers 0.15.x while preserving the stable package until feature-route initialization", () => {
     const config = JSON.parse(read(".github/release-policy/config.json")) as { activePrerelease: string };
-    assert.equal(config.activePrerelease, "prerelease/0.13.x");
+    assert.equal(config.activePrerelease, "prerelease/0.15.x");
     const pkg = manifest();
     const lock = JSON.parse(read("package-lock.json")) as { version: string; packages: Record<string, { version?: string }> };
     assert.equal(lock.version, pkg.version);
@@ -77,12 +77,14 @@ describe("current release-channel authority", () => {
       assert.equal(pkg.vsce?.githubBranch, config.activePrerelease);
     }
   });
-  it("reports published stable 0.14.0 and separates the unshipped 0.13 development line", () => {
+  it("reports published stable 0.14.0 and names 0.15.x as the active development line", () => {
     const policy = read("docs/versioning-policy.md");
     assert.match(policy, /Current stable version:\s*`0\.14\.0`/i);
-    // #300: published-main state reports 0.11.3; the prepared 0.14.0 candidate reports 0.13.4.
-    assert.match(policy, /Latest published testing prerelease:\s*`(?:0\.11\.3|0\.13\.4)`/i);
-    assert.match(policy, /Active development pre-release line:\s*`0\.13\.x`/i);
+    // 0.15.x (#308) has published nothing yet, so the latest testing prerelease stays 0.13.4.
+    assert.match(policy, /Latest published testing prerelease:\s*`0\.13\.4`/i);
+    assert.match(policy, /Active development pre-release line:\s*`0\.15\.x`/i);
+    assert.match(policy, /active development branch is `prerelease\/0\.15\.x`/i);
+    assert.doesNotMatch(policy, /active development branch is `prerelease\/0\.13\.x`/i);
     assert.ok(policy.includes(receipt));
     const readme = read("README.md");
     const guide = read("docs/user-guide.md");
@@ -91,9 +93,17 @@ describe("current release-channel authority", () => {
       assert.match(document, /0\.13\.x/);
       assert.doesNotMatch(document.slice(0, 3200), /current stable channel remains\s+\*\*0\.10\.0|checkout prepares the\s+\*\*0\.14\.0 stable candidate/i);
     }
+  });
+  it("directs contributors and the README to the registered 0.15.x branch while package identity keeps 0.13.x", () => {
     const contributing = read("CONTRIBUTING.md");
-    assert.match(contributing, /Feature pull requests target `prerelease\/0\.13\.x`/i);
-    assert.match(contributing, /active development integration branch is `prerelease\/0\.13\.x`/i);
+    assert.match(contributing, /Feature pull requests target `prerelease\/0\.15\.x`/i);
+    assert.match(contributing, /active development integration branch is `prerelease\/0\.15\.x`/i);
+    assert.doesNotMatch(contributing, /Feature pull requests target `prerelease\/0\.13\.x`/i);
+    assert.doesNotMatch(contributing, /active development integration branch is `prerelease\/0\.13\.x`/i);
+    // Package identity is unchanged until 0.15.0 initialization, so this line keeps 0.13.x.
+    assert.match(contributing, /sets `vsce\.githubBranch` to `prerelease\/0\.13\.x`/i);
+    assert.match(read("README.md"), /pre-release branch\s+\*\*`prerelease\/0\.15\.x`\*\*\s+is the registered/i);
+    assert.doesNotMatch(read("README.md"), /pre-release branch\s+\*\*`prerelease\/0\.13\.x`\*\*\s+is the registered/i);
   });
   it("retains nonempty notes for the package identity and published promotion receipt", () => {
     const changelog = read("CHANGELOG.md");
