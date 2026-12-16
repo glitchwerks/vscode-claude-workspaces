@@ -72,7 +72,7 @@ describe("current release-channel authority", () => {
         `Stable package must be one of (version|githubBranch) ${allowedStablePairs.join(" or ")}; got ${pkg.version}|${pkg.vsce?.githubBranch}`,
       );
     } else {
-      assert.match(pkg.version, /^0\.13\.(0|[1-9]\d*)$/);
+      assert.match(pkg.version, /^0\.15\.(0|[1-9]\d*)$/);
       assert.equal(getExpectedSourceBranch(pkg.version), config.activePrerelease);
       assert.equal(pkg.vsce?.githubBranch, config.activePrerelease);
     }
