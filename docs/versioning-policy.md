@@ -27,7 +27,8 @@ Latest published testing prerelease: `0.13.4`
 Active development pre-release line: `0.15.x` (#308), on
 `prerelease/0.15.x`. After stable 0.14.0 was published, 0.15.x was registered
 (#308) and 0.13.x was retired as a development line; its published tags,
-including `v0.13.4` (the source of stable 0.14.0), remain historical. The copying
+including `v0.13.4` (the source of stable 0.14.0), remain historical. Development
+package 0.15.0 is initialized on that branch; main retains its stable package. The copying
 companion (#215) is the primary feature of the promoted snapshot. Run, Run again,
 C2 and direct companion answers remain deferred.
 
