@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Registered `prerelease/0.15.x` as the active development line after stable 0.14.0 (#308).
+
 ## [0.14.0] - 2026-12-13
 
 Prepared stable candidate; **not published** (#300). Full promotion of the exact

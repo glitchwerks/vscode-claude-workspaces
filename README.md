@@ -125,8 +125,8 @@ Press **F5** to build and launch an Extension Development Host. Open a saved
 multi-root workspace in that host and start a session. Manual session testing
 also needs Claude Code installed.
 
-The versioned pre-release branch **`prerelease/0.13.x`** is the registered
-feature integration line (#220).
+The versioned pre-release branch **`prerelease/0.15.x`** is the registered
+feature integration line (#308).
 Main retains the published 0.14.0 stable package; publishing requires separate
 approval. Run `npm run test:integration` for extension-host checks.
 
