@@ -1,5 +1,9 @@
 # Bottom bar verification
 
+> Rows marked ✅ in [AUTOMATION.md](AUTOMATION.md#bottom-bar-layoutmd) run in CI
+> (`npm run test:visual`) across dark, light and high-contrast themes. Review the
+> screenshots in `test-results/visual/` instead of repeating those checks by hand.
+
 Record the extension commit, VS Code build, OS, and theme. Open a saved multi-root
 workspace in an isolated Extension Development Host with a synthetic Claude
 executable. Use the VS Code Panel Position controls to test a bottom dock and a

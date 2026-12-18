@@ -74,11 +74,12 @@ describe("release workflow contracts", () => {
       assert.ok(workflow.concurrency?.group.includes("github.event.merge_group.head_sha"));
     }
     assert.notEqual(guard.concurrency?.["cancel-in-progress"], true);
-    assert.deepEqual(Object.keys(ci.jobs ?? {}).sort(), ["extension-host-integration", "quality", "release-policy"]);
+    assert.deepEqual(Object.keys(ci.jobs ?? {}).sort(), ["extension-host-integration", "quality", "release-policy", "webview-visual"]);
     assert.equal(requireJob(ci, "release-policy").name, "Release Policy");
     assert.equal(requireJob(ci, "quality").name, "Quality (${{ matrix.os }})");
     assert.deepEqual(requireJob(ci, "quality").strategy?.matrix?.os, ["ubuntu-latest", "windows-latest", "macos-latest"]);
     assert.equal(requireJob(ci, "extension-host-integration").name, "Extension Host Integration (Windows)");
+    assert.equal(requireJob(ci, "webview-visual").name, "Webview Visual (Chromium)");
     for (const job of Object.values(ci.jobs ?? {})) {
       const checkout = job.steps?.find(step => step.uses?.startsWith("actions/checkout@"));
       assert.ok(checkout);

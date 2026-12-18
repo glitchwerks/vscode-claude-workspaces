@@ -43,6 +43,7 @@
     "lint": "eslint src test .vscode-test.js",
     "test:unit": "npm run compile:tests && mocha \"out/test/unit/**/*.test.js\"",
     "test:release-policy": "npm run compile:tests && mocha \"out/test/unit/changelog.test.js\" \"out/test/unit/guardChannel.test.js\" \"out/test/unit/releaseMetadata.test.js\" \"out/test/unit/releasePolicy.test.js\" \"out/test/unit/validateReleaseSource.test.js\" \"out/test/unit/releaseWorkflow.test.js\" \"out/test/unit/releaseEnforcement*.test.js\"",
+    "test:visual": "npm run build && npm run compile:tests && mocha --timeout 60000 \"out/test/visual/**/*.test.js\"",
     "test:integration": "npm run build && npm run compile:tests && vscode-test",
     "measure:terminal-echo": "npm run compile:tests && vscode-test --config .vscode-test-terminal-echo.cjs",
     "test": "npm run test:unit && npm run test:integration",
@@ -358,6 +359,7 @@
     "markdown-it": "15.0.3",
     "minimatch": "10.2.6",
     "mocha": "11.8.0",
+    "playwright": "1.63.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.68.0"
   }
