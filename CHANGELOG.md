@@ -11,6 +11,10 @@ Development package for the registered 0.15.x line; **not published** (#311).
 - Registered `prerelease/0.15.x` as the active development line after stable 0.14.0 (#308).
 - Initialize version 0.15.0 and the `prerelease/0.15.x` packaging source branch (#311).
 
+### Fixed
+
+- Keep the last Claude reply captured across `/clear` regardless of internal update order, so the reply panel no longer drops the session after a clear (#298).
+
 ## [0.14.0] - 2026-12-13
 
 Prepared stable candidate; **not published** (#300). Full promotion of the exact

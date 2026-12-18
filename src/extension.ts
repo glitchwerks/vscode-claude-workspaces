@@ -546,6 +546,7 @@ export async function activateWithDependencies(
       isExcluded:(file,root)=>isComposerFileExcluded(file,root,(workspaceApi.getConfiguration?.("files",vscode.Uri.file(root)) ?? vscode.workspace.getConfiguration("files",vscode.Uri.file(root))).get<Record<string,unknown>>("exclude",{})),
       pick:async items=>(await vscode.window.showQuickPick(items,{placeHolder:"Insert a file reference from this session's folders",matchOnDescription:true}))?.path},
     onSessionContinued:(previous,next)=>stopReplyCapture.continueLaunch(previous,next),
+    onSessionsSynchronized:()=>stopReplyCapture.refresh(),
     onFailure:reason=>{
       logger.panelFailure("action-failed");
       if(reason==="restore")void notifications.showErrorMessage("Draft could not be restored. Its text has been retained; check that its original workspace folder is available.");
@@ -558,8 +559,6 @@ export async function activateWithDependencies(
     observedVersion: executable => dependencies.panelProvider === undefined
       ? claudeCapabilities.observedVersion?.(executable) : undefined
   });
-
-  const sessionChanges = manager.onDidChangeSessions(() => stopReplyCapture.refresh());
 
   const composerCommand=async(action:Parameters<ComposerRuntime["command"]>[0]):Promise<void>=>{
     if(action==="focus" || action==="toggle")await commands.executeCommand(SESSION_VIEW_FOCUS_COMMAND_ID);
@@ -614,7 +613,6 @@ export async function activateWithDependencies(
     configurationListener?.dispose();
     attentionSignalResources?.dispose();
     stopReplyCapture.dispose();
-    sessionChanges.dispose();
     const cleanup = await Promise.allSettled([manager.terminateAll(), composerRuntime.close()]);
     if (cleanup.some(result => result.status === "rejected")) logger.panelFailure("action-failed");
     composerStore.dispose();
@@ -637,7 +635,7 @@ export async function activateWithDependencies(
     : () => logger.attentionChannelFailure("cleanup");
   const ownedSubscriptionsStart = context.subscriptions.length;
   try {
-    context.subscriptions.push(sessionChanges, stopReplyCapture, ...result.disposables, activityDiagnostics, terminalDiagnostics, logger, manager, store, composerRuntime, composerStore);
+    context.subscriptions.push(stopReplyCapture, ...result.disposables, activityDiagnostics, terminalDiagnostics, logger, manager, store, composerRuntime, composerStore);
     if (attentionSignalResources !== undefined) {
       context.subscriptions.push(attentionSignalResources);
     }
