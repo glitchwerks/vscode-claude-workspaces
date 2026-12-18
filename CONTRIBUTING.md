@@ -53,7 +53,7 @@ npm run test:visual
 It drives the built webview bundle in Chromium with synthetic host messages and
 writes screenshots to `test-results/visual/`. Install Chromium once with
 `npx playwright install chromium`. See
-[docs/manual-verification/AUTOMATION.md](docs/manual-verification/AUTOMATION.md)
+[the automation triage](https://github.com/glitchwerks/vscode-claude-workspaces/blob/prerelease/0.15.x/docs/manual-verification/AUTOMATION.md)
 for which manual checks it replaces.
 
 Integration tests download a compatible VS Code test instance on first use.
