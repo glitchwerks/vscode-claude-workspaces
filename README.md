@@ -126,7 +126,7 @@ multi-root workspace in that host and start a session. Manual session testing
 also needs Claude Code installed.
 
 The versioned pre-release branch **`prerelease/0.15.x`** is the registered
-feature integration line (#308).
+feature integration line (#308), initialized with development package 0.15.0.
 Main retains the published 0.14.0 stable package; publishing requires separate
 approval. Run `npm run test:integration` for extension-host checks.
 
