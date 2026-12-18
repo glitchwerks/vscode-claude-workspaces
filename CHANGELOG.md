@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
-Registered `prerelease/0.15.x` as the active development line after stable 0.14.0 (#308).
+## [0.15.0] - Unreleased
+
+Development package for the registered 0.15.x line; **not published** (#311).
+
+### Changed
+
+- Registered `prerelease/0.15.x` as the active development line after stable 0.14.0 (#308).
+- Initialize version 0.15.0 and the `prerelease/0.15.x` packaging source branch (#311).
 
 ## [0.14.0] - 2026-12-13
 

@@ -111,8 +111,9 @@ in the VS Code host.
 Feature pull requests target `prerelease/0.15.x` (#308). Stable 0.12.0 was
 published from the validated 0.11.3 snapshot (#217). Use `npm run package:stable`
 for an even-minor package and `npm run package:prerelease` for an odd-minor package.
-The prerelease source package sets `vsce.githubBranch` to `prerelease/0.13.x`. It moves to `prerelease/0.15.x` at 0.15.0 initialization.
-Main retains the published stable package identity. See
+The development package is initialized at 0.15.0 with `vsce.githubBranch` set
+to `prerelease/0.15.x`. Published stable 0.14.0 (main) still sets `vsce.githubBranch` to `prerelease/0.13.x`
+and retains the published stable package identity; no 0.15.x release is published. See
 [GitHub Releases](https://github.com/glitchwerks/vscode-claude-workspaces/releases)
 for published builds.
 
