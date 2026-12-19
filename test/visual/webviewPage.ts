@@ -73,6 +73,8 @@ export async function openWebview(
   viewport: ViewportName
 ): Promise<WebviewHarness> {
   const context = await browser.newContext({ viewport: VIEWPORTS[viewport], deviceScaleFactor: 2 });
+  // The webview must never reach the network; abort anything that tries (tests still see the request event).
+  await context.route(/^https?:\/\//, (route) => route.abort());
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

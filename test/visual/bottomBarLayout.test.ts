@@ -1,5 +1,6 @@
 import * as assert from "node:assert/strict";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser } from "playwright";
+import { box, horizontalOverflow, inside, lowContrastControls } from "./assertions";
 import { hydrate, liveSession, LONG_PATH, manySessions, resumeRecords, twoRootSessions } from "./fixtures";
 import { THEMES } from "./themes";
 import { assertBundleBuilt, openWebview, VIEWPORTS, type ViewportName, type WebviewHarness } from "./webviewPage";
@@ -9,86 +10,6 @@ import { assertBundleBuilt, openWebview, VIEWPORTS, type ViewportName, type Webv
  * (tier B in docs/manual-verification/AUTOMATION.md). Native docking, real
  * keyboard routing and the live terminal stay manual.
  */
-
-interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-
-async function box(page: Page, selector: string): Promise<Box> {
-  const result = await page.locator(selector).first().boundingBox();
-  assert.ok(result, `${selector} is not rendered`);
-  return result;
-}
-
-function inside(viewport: ViewportName, b: Box, label: string): void {
-  const v = VIEWPORTS[viewport];
-  assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= v.width + 0.5 && b.y + b.height <= v.height + 0.5,
-    `${label} (${JSON.stringify(b)}) escapes the ${viewport} viewport ${v.width}×${v.height}`);
-}
-
-/** Elements whose own content is clipped or overflowing horizontally. */
-async function horizontalOverflow(page: Page): Promise<readonly string[]> {
-  return page.evaluate(() => {
-    const out: string[] = [];
-    if (document.documentElement.scrollWidth > window.innerWidth) {
-      out.push(`document scrollWidth ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
-    }
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>(".session-rail *, .bottom-bar *, .terminal-header *"))) {
-      if (el.offsetParent === null) continue;
-      const r = el.getBoundingClientRect();
-      if (r.right > window.innerWidth + 0.5) {
-        out.push(`${el.tagName.toLowerCase()}.${el.className} right=${Math.round(r.right)}`);
-      }
-    }
-    return out;
-  });
-}
-
-/**
- * WCAG contrast of each visible, enabled control's text against its effective
- * (alpha-composited) background.
- */
-async function lowContrastControls(page: Page, minimum: number): Promise<readonly string[]> {
-  return page.evaluate((min) => {
-    type Rgba = [number, number, number, number];
-    const parse = (value: string): Rgba => {
-      const m = value.match(/rgba?\(([^)]+)\)/);
-      if (!m || !m[1]) return [0, 0, 0, 0];
-      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
-      return [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, p[3] ?? 1];
-    };
-    const over = (top: Rgba, bottom: Rgba): Rgba => {
-      const a = top[3] + bottom[3] * (1 - top[3]);
-      if (a === 0) return [0, 0, 0, 0];
-      const c = (i: number) => (top[i]! * top[3] + bottom[i]! * bottom[3] * (1 - top[3])) / a;
-      return [c(0), c(1), c(2), a];
-    };
-    const background = (el: Element | null): Rgba => {
-      const layers: Rgba[] = [];
-      for (let node = el; node; node = node.parentElement) {
-        layers.push(parse(getComputedStyle(node).backgroundColor));
-      }
-      return layers.reverse().reduce<Rgba>((acc, layer) => over(layer, acc), [255, 255, 255, 1]);
-    };
-    const luminance = ([r, g, b]: Rgba) => {
-      const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-    };
-    const out: string[] = [];
-    const controls = document.querySelectorAll<HTMLElement>(
-      ".session-rail button, .session-rail [role=tab], .bottom-bar button, .terminal-header button");
-    for (const el of Array.from(controls)) {
-      if (el.offsetParent === null || (el as HTMLButtonElement).disabled || !el.textContent?.trim()) continue;
-      // Inactive tabs deliberately use VS Code's own tab.inactiveForeground, which is
-      // ~3.4:1 in Light Modern for VS Code's editor tabs too; that is the theme's choice.
-      if (el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") !== "true") continue;
-      const bg = background(el);
-      const fg = over(parse(getComputedStyle(el).color), bg);
-      const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a) as [number, number];
-      const ratio = (hi + 0.05) / (lo + 0.05);
-      if (ratio < min) out.push(`"${el.textContent.trim().slice(0, 30)}" ${ratio.toFixed(2)}:1`);
-    }
-    return out;
-  }, minimum);
-}
 
 describe("visual: bottom bar layout", function () {
   this.timeout(60_000);

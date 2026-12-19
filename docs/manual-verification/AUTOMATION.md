@@ -52,27 +52,34 @@ simulated by viewport size, not by moving the real panel.
 
 ## prompt-composer.md
 
-| Step | Tier | Status |
-| --- | --- | --- |
-| 1. Ctrl+G toggle vs CLI action, rebinding, chords, focus following views | C | — |
-| 1. Enter inserts newline; Ctrl+Enter sends once; no resend while unconfirmed | B | ☐ |
-| 1. IME composition before send | C | — |
-| 2. Drafts and selections per session across switch / hide / reopen | A | ◐ (integration) |
-| 2. Drafts survive VS Code restart and resume | C | — |
-| 2. In-flight send does not erase newer text; rejected / unconfirmed keep draft | A | ◐ (unit) |
-| 3. Saved drafts: Restore / Forget, fresh UUID at the original root, > 100 drafts paging | A + B | ☐ |
-| 4. Divider: steady / rapid drag, no snapping, keyboard steps, Home / End | B | ☐ |
-| 4. Narrow / wide widths, light / dark themes, 16:9 screenshots ≥ 1200 px | B | ☐ (harness ready) |
-| 4. Clipboard, undo / redo, Find / Replace, selection | B / C | ☐ / — (physical clipboard is C) |
-| 5. Native skill / @file expansion and Claude queue display | C | — |
-| 5. Preview does not execute HTML or fetch images | B | ☐ |
-| Native draft transfer (all bullets) | C | — (state races are unit-covered) |
-| 0.11.2: discovery retries stop after six; refresh stays available | A | ◐ (unit) |
-| 0.11.2: long names / ellipsis / tooltips / zoom / button styling per theme | B | ☐ |
-| /command suggestion list legible per theme, theme change while open | B | ☐ |
-| Tab / Enter accept, undo / redo, Shift+Tab outdent | B | ☐ |
-| Advisory underlines; stale validation results not applied | A + B | ◐ (unit) |
-| Shortcut customization via VS Code | C | — |
+| Step | Tier | Status | Automated by |
+| --- | --- | --- | --- |
+| 1. Ctrl+G toggle vs CLI action, rebinding, chords, focus following views | C | — | |
+| 1. Enter inserts a newline and never submits | B | ✅ | `composer.test.ts` — "Enter inserts a newline" |
+| 1. Send fires once; no resend while pending or after an unconfirmed result; draft retained | B | ✅ | "sends once per explicit send…" (send driven as the host `composerAction`, as VS Code's keybinding does) |
+| 1. Physical Ctrl+Enter keybinding routing and IME composition | C | — | |
+| 2. Drafts and selections per session across switch / hide / reopen | A | ◐ | `test/integration/composer.test.ts` |
+| 2. Drafts survive VS Code restart and resume | C | — | |
+| 2. In-flight send does not erase newer text; rejected / unconfirmed keep draft | A + B | ◐ | unit tests; unconfirmed case ✅ above |
+| 3. Saved drafts: Restore / Forget, fresh UUID at the original root, > 100 drafts paging | A + B | ☐ | |
+| 4. Divider follows the pointer with no lag, backward jumps or snapping | B | ✅ | "follows the pointer without lag…" (±2 px every frame) |
+| 4. Divider clamps at the maximum and saves once on release | B | ✅ | same |
+| 4. Arrow-key 5% steps, Home / End clamp to 15% / 75% | B | ✅ | "steps 5% with arrow keys…" |
+| 4. Narrow / wide widths; light / dark / high-contrast themes; screenshots | B | ✅ | "toolbar, editor and Send fit" × 3 sizes × 3 themes; contrast per theme |
+| 4. Expanded More tools fit at narrow widths | B | ✅ | "expanded More tools fit the panel" |
+| 4. Rapid drag / release before the next frame / save pending during a new drag | B | ☐ | |
+| 4. Clipboard, undo / redo, Find / Replace, selection | B / C | ☐ / — | physical clipboard is C |
+| 5. Native skill / @file expansion and Claude queue display | C | — | |
+| 5. Preview does not execute HTML, fetch images or alter the draft | B | ✅ | "Preview renders Markdown inertly" (network is blocked in the harness) |
+| Native draft transfer (all bullets) | C | — | state races are unit-covered |
+| 0.11.2: discovery retries stop after six; refresh stays available | A | ◐ | unit |
+| 0.11.2: long skill names stay inside the panel; full-text search; every entry reachable | B | ✅ | "Skills / commands picker" at side and constrained sizes |
+| 0.11.2: hover / keyboard detail tooltip readable; zoom | B | ☐ | |
+| /command suggestion list legible and inside the panel per theme | B | ✅ | "/command suggestions" × 3 themes |
+| Tab accepts a suggestion, keeps editor focus, does not submit | B | ✅ | same |
+| Theme change while suggestions are open; Shift+Tab outdent; undo / redo of acceptance | B | ☐ | |
+| Advisory underlines; stale validation results not applied | A + B | ◐ | unit |
+| Shortcut customization via VS Code | C | — | |
 
 ## 215-companion.md (Reply Capture)
 
@@ -97,7 +104,6 @@ stays tier C.
 
 ## Next candidates, by time saved
 
-1. Composer layout and theme matrix (prompt-composer 4, 0.11.2, /command list) — tier B, uses the existing harness.
-2. Reply Capture rendering (C01, C05, C09, C10, C12, C13) — tier B, synthetic saved-reply messages.
-3. Divider drag and keyboard resizing (bottom-bar shared pane 2, prompt-composer 4) — tier B.
-4. Saved drafts paging and Restore / Forget (prompt-composer 3) — tier A in `test/integration`.
+1. Reply Capture rendering (C01, C05, C09, C10, C12, C13) — tier B, synthetic saved-reply messages.
+2. Saved drafts paging and Restore / Forget (prompt-composer 3) — tier A in `test/integration`.
+3. Remaining composer tier B rows: rapid-drag races, detail tooltip, theme change with suggestions open.
