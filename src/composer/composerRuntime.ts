@@ -34,6 +34,8 @@ export interface ComposerRuntimeOptions {
   readonly onFailure?:(reason:"bridge"|"restore"|"storage"|"view")=>void;
   /** The same live launch moved to a new Claude session id (a matched /clear); `next` is already current. */
   readonly onSessionContinued?:(previous:ComposerTarget,next:ComposerTarget)=>void;
+  /** Runs at the end of every session-change synchronize (not the constructor's initial pass), after all `onSessionContinued` calls. */
+  readonly onSessionsSynchronized?:()=>void;
 }
 interface NativeCaptureIntent {
   readonly target:ComposerTarget;
@@ -86,7 +88,8 @@ export class ComposerRuntime implements vscode.Disposable {
       return session===undefined?undefined:{cwd:session.launchedRootPath,roots:[session.launchedRootPath,...session.launchedAddDirPaths]};
     }});
     this.availabilitySubscription=options.adapter.onDidChangeAvailability?.(()=>{void this.refresh().catch(()=>this.failure("view"));});
-    this.subscription=options.sessions.onDidChangeSessions(()=>this.synchronize());this.synchronize();
+    // The initial pass skips onSessionsSynchronized: nothing can be retired yet, and the composition root's hook target may not exist yet.
+    this.subscription=options.sessions.onDidChangeSessions(()=>this.synchronize());this.synchronize(false);
   }
 
   targetFor(sessionId:string):ComposerTarget|undefined {
@@ -300,7 +303,7 @@ export class ComposerRuntime implements vscode.Disposable {
     const operation=this.focusOperation.catch(()=>undefined).then(()=>this.options.setFocusContext(focused,pickerFocused,viewFocused)).then(()=>undefined);
     this.focusOperation=operation;return operation;
   }
-  private synchronize():void {
+  private synchronize(notify=true):void {
     if(this.closed)return;
     const sessions=this.options.sessions.sessions;
     const retired: Array<{ target: ComposerTarget; replacement: ManagedSessionSnapshot | undefined }> = [];
@@ -320,7 +323,7 @@ export class ComposerRuntime implements vscode.Disposable {
     }
     for(const session of sessions){if(!this.generations.has(session.id))this.generations.set(session.id,randomUUID());this.known.set(session.id,session);}
     for (const { target, replacement } of retired) {
-      this.catalog.invalidate(target);
+      try { this.catalog.invalidate(target); } catch { this.failure("view"); }
       const successor = replacement === undefined ? undefined : this.targetFor(replacement.id);
       if (successor !== undefined) {
         try { this.options.onSessionContinued?.(target, successor); } catch { this.failure("bridge"); }
@@ -334,6 +337,8 @@ export class ComposerRuntime implements vscode.Disposable {
     }
     if (this.inlineFileSearch && !this.isActive(this.inlineFileSearch.target)) this.cancelInlineFileSearch();
     void this.refresh().catch(()=>this.failure("view"));
+    // Last, so every continuation above has re-keyed its binding before listeners observe the new targets.
+    if (notify) { try { this.options.onSessionsSynchronized?.(); } catch { this.failure("bridge"); } }
   }
   private armNativeCapture(target?:ComposerTarget):void {
     const id=this.options.sessions.activeSessionId;target??=id===undefined?undefined:this.targetFor(id);
