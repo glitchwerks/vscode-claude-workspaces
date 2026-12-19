@@ -42,7 +42,7 @@ simulated by viewport size, not by moving the real panel.
 | 2. Scroll to oldest row; search stays at the top | B | ✅ | "keeps the search field in view" |
 | 2. Change docking during open search keeps query and focus | B / C | ☐ / — | resize while open is B; real dock move is C |
 | 3. × on filtered row; focus moves to next result | B | ☐ | |
-| 3. Restore Draft… for a draft-only session | B | ☐ | |
+| 3. Restore Draft… for a draft-only session, including when all live tabs fit; hidden with no drafts | B | ✅ | `savedDrafts.test.ts` |
 | Shared pane 1. Per-session draft / reply when switching | A | ◐ | `test/integration/composer.test.ts` covers drafts |
 | Shared pane 2. Divider drag, arrow keys, Expand / Collapse | B | ☐ | |
 | Shared pane 2. Constrained: Launch details wraps paths, fits, Escape returns focus | B | ✅ | "Launch details at the constrained size…" |
@@ -61,7 +61,12 @@ simulated by viewport size, not by moving the real panel.
 | 2. Drafts and selections per session across switch / hide / reopen | A | ◐ | `test/integration/composer.test.ts` |
 | 2. Drafts survive VS Code restart and resume | C | — | |
 | 2. In-flight send does not erase newer text; rejected / unconfirmed keep draft | A + B | ◐ | unit tests; unconfirmed case ✅ above |
-| 3. Saved drafts: Restore / Forget, fresh UUID at the original root, > 100 drafts paging | A + B | ☐ | |
+| 3. Saved drafts paged past 100; every draft listed and the oldest reachable | B | ✅ | `savedDrafts.test.ts` — "pages past 100 drafts…" (250 rows, three pages) |
+| 3. No saved row for a live UUID; a resumable conversation has exactly one Resume row | B | ✅ | "lists no saved row for a live UUID…" |
+| 3. Restore sends the row's UUID and revision and no prompt; Forget sends only that row | B | ✅ | "Restore sends…", "Forget sends…" |
+| 3. Stale recovery pages are ignored | B | ✅ | "ignores a recovery page for a stale revision or request" |
+| 3. Restore opens a fresh UUID at the exact original root; a changed root or failed storage keeps the source | A | ✅ | unit: `composerController` "restores only a nonlive expected revision…", "keeps the restore source when destination storage fails"; `composerRuntime` "restores a retained draft…", "rechecks the restore root…"; `sessionResumeController` "restores draft-only metadata into a fresh identified session…", "refuses draft restore when the exact root changed…" |
+| 3. Restore Draft popup fits with long names and paths in each theme | B | ✅ | "the popup, long names and buttons fit" × 2 sizes × 3 themes |
 | 4. Divider follows the pointer with no lag, backward jumps or snapping | B | ✅ | "follows the pointer without lag…" (±2 px every frame) |
 | 4. Divider clamps at the maximum and saves once on release | B | ✅ | same |
 | 4. Arrow-key 5% steps, Home / End clamp to 15% / 75% | B | ✅ | "steps 5% with arrow keys…" |
@@ -112,6 +117,5 @@ stays tier C.
 
 ## Next candidates, by time saved
 
-1. Saved drafts paging and Restore / Forget (prompt-composer 3) — tier A in `test/integration`.
-2. Remaining composer tier B rows: rapid-drag races, detail tooltip, theme change with suggestions open.
-3. Remaining bottom-bar tier B rows: keyboard tab / menu navigation, × on filtered resume rows, Restore Draft.
+1. Remaining composer tier B rows: rapid-drag races, detail tooltip, theme change with suggestions open.
+2. Remaining bottom-bar tier B rows: keyboard tab / menu navigation, × on filtered resume rows.
