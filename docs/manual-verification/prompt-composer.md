@@ -1,8 +1,10 @@
 # Prompt composer candidate verification
 
-> Rows marked ✅ in [AUTOMATION.md](AUTOMATION.md#prompt-composermd) run in CI
-> (`npm run test:visual`) across dark, light and high-contrast themes. Review the
-> screenshots in `test-results/visual/` instead of repeating those checks by hand.
+> Rows marked ✅ in [AUTOMATION.md](AUTOMATION.md#prompt-composermd) run in CI on Linux
+> (`npm run test:visual`). Only rows whose test loops over themes (marked "× 3 themes")
+> cover light and high contrast; the rest run in dark only, so keep the manual theme
+> passes for those. CI does not upload screenshots: run `npm run test:visual` locally
+> and review `test-results/visual/`.
 
 Use a local Windows x64 VS Code Extension Development Host with a saved multi-root workspace and an authenticated Claude CLI 2.1.299+ session. Repeat the UI checks on the pinned 1.128.0 and 1.136.1 test hosts; these are explicit fixtures, not a claim that either is the latest release. Record actual versions, candidate commit and results. Use synthetic prompts and no private project data. [#145; #183; `.vscode-test.js:L1-L55`]
 

@@ -3,7 +3,8 @@
 **Status: NOT YET RUN.** Reply Capture shipped in 0.13.0 through 0.13.3. No installed result is recorded for any case below. Issue [#291](https://github.com/glitchwerks/vscode-claude-workspaces/issues/291) owns running this procedure and recording the results; do not mark a case passed here without a dated entry in that record. Design record: [docs/designs/215/README.md](../designs/215/README.md). Tracker: [#215](https://github.com/glitchwerks/vscode-claude-workspaces/issues/215).
 
 > Cases marked ✅ in [AUTOMATION.md](AUTOMATION.md#215-companionmd-reply-capture)
-> run in CI (`npm run test:visual`) across dark, light and high-contrast themes.
+> run in CI on Linux (`npm run test:visual`). Only the layout and contrast checks run
+> in dark, light and high contrast; the other cases run in dark only.
 > The physical clipboard read-back (C02–C08, C16) and C11 remain manual.
 
 ## Scope

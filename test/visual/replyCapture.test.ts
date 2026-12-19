@@ -110,14 +110,18 @@ describe("visual: reply capture", function () {
       assert.ok(count >= 4, `expected at least four Copy targets, got ${count}`);
       const ids: string[] = [];
       for (let i = 0; i < count; i++) {
+        const clicked = await copies.nth(i).getAttribute("data-target-id");
         await copies.nth(i).click();
         const copy = ofType(await h.sent(), "savedReplyCopy").pop();
         assert.ok(copy, `Copy ${i} posted nothing`);
+        assert.equal(copy.targetId, clicked, `Copy ${i} posted another target's id`);
         assert.equal(copy.editedValue, undefined, "a direct Copy must not send an edited value");
         ids.push(copy.targetId);
         await respond(h, replySession(), { feedback: "copied" });
       }
       assert.equal(new Set(ids).size, ids.length, `Copy targets collided: ${ids.join(", ")}`);
+      const expected = buildReply(replySession()).targets.filter((t) => t.action === "copy").map((t) => t.targetId);
+      assert.deepEqual([...ids].sort(), [...expected].sort(), "posted ids do not match the reply's copy targets");
       assert.match(await h.page.locator("#reply-bottom-pane .companion-live").textContent() ?? "", /Copied/);
     });
   });

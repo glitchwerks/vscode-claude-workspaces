@@ -1,8 +1,10 @@
 # Bottom bar verification
 
-> Rows marked ✅ in [AUTOMATION.md](AUTOMATION.md#bottom-bar-layoutmd) run in CI
-> (`npm run test:visual`) across dark, light and high-contrast themes. Review the
-> screenshots in `test-results/visual/` instead of repeating those checks by hand.
+> Rows marked ✅ in [AUTOMATION.md](AUTOMATION.md#bottom-bar-layoutmd) run in CI on Linux
+> (`npm run test:visual`). Only rows whose test loops over themes (marked "× 3 themes")
+> cover light and high contrast; the rest run in dark only, so keep the manual theme
+> passes for those. CI does not upload screenshots: run `npm run test:visual` locally
+> and review `test-results/visual/`.
 
 Record the extension commit, VS Code build, OS, and theme. Open a saved multi-root
 workspace in an isolated Extension Development Host with a synthetic Claude

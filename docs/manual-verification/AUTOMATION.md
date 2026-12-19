@@ -48,7 +48,7 @@ simulated by viewport size, not by moving the real panel.
 | Shared pane 2. Constrained: Launch details wraps paths, fits, Escape returns focus | B | ✅ | "Launch details at the constrained size…" |
 | Shared pane 3. Reply capture states before / after a reply | B | ✅ | `replyCapture.test.ts` |
 | Shared pane 4. Raw / Respond in terminal; native keyboard input | C | — | |
-| High-contrast repeat of all of the above | B | ◐ | every ✅ row runs in high contrast |
+| High-contrast repeat of all of the above | B | ◐ | only rows marked "× 3 themes" (layout, contrast, context menu, tab markers, Restore Draft popup) run in high contrast; the rest are dark-only, so repeat them by hand |
 
 ## prompt-composer.md
 
