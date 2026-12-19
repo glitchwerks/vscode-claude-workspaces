@@ -281,10 +281,10 @@ describe("visual: prompt composer", function () {
         inside("constrained", await box(h.page, ".composer-pane .cm-search"), "find / replace panel");
         assert.deepEqual(await horizontalOverflow(h.page, ".composer-pane .cm-search *"), []);
         await h.screenshot("composer-find-replace-dark-constrained");
-        // Escape does not close this panel today (no search keymap in the editor); tracked separately.
-        await panel.locator("button[name=close]").click();
-        assert.ok(await panel.isHidden(), "close did not dismiss find");
+        await h.page.keyboard.press("Escape");
+        assert.ok(await panel.isHidden(), "Escape did not dismiss find");
         assert.ok(await h.page.evaluate(() => document.activeElement?.closest(".cm-content") !== null), "focus did not return to the draft");
+        assert.ok(await h.page.locator(".composer-pane").isVisible(), "Escape in find also closed the prompt pane");
         assert.equal(await h.page.locator(".composer-pane .cm-content").textContent(), "alpha beta alpha");
       });
     });
