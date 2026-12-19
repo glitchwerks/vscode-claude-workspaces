@@ -35,18 +35,18 @@ simulated by viewport size, not by moving the real panel.
 | 1. Tabs left; New Session / Actions / Configure on one row at the right | B | ✅ | same |
 | 1. Sessions appears only when tabs overflow | B | ✅ | same (2 vs 12 sessions) |
 | 1. Picker lists every live session | B | ✅ | "Sessions picker lists every live session" |
-| 1. Active / waiting state markers legible in each theme | B | ◐ | contrast check covers controls; marker colours ☐ |
-| 1. Keyboard tab and menu navigation; focus returns after resize | B | ☐ | |
-| 1. Rename / close from the tab context action | B | ☐ | assert posted `requestRenameSession` / `closeSession` |
+| 1. Active / waiting state markers legible in each theme | B | ✅ | `sessionControls.test.ts` — "working and unread tab markers meet 3:1 non-text contrast" × 3 themes; active tab text in the contrast check |
+| 1. Keyboard tab and menu navigation; focus returns after resize | B | ✅ | "Tab moves across session tabs…", "Shift+F10 / ContextMenu open it; arrows, Home and End move…", "a focused tab hidden by a resize hands focus to Sessions…" |
+| 1. Rename / close from the tab context action | B | ✅ | "right-click Rename posts requestRenameSession…" × 3 themes; keyboard Close posts `closeSession`; Close disabled for a closing session; menu stays in view at the edge |
 | 2. Resume: 250 records, duplicate names, search by name / root / path | B | ✅ | "finds records by name, root label and full path" |
 | 2. Scroll to oldest row; search stays at the top | B | ✅ | "keeps the search field in view" |
-| 2. Change docking during open search keeps query and focus | B / C | ☐ / — | resize while open is B; real dock move is C |
-| 3. × on filtered row; focus moves to next result | B | ☐ | |
+| 2. Change docking during open search keeps query and focus | B / C | ✅ / — | "a panel resize (docking change) while searching keeps the query…"; real dock move is C |
+| 3. × on filtered row; focus moves to next result | B | ✅ | "on a filtered row posts forgetSession…", "forgetting the only match returns focus to the search field" |
 | 3. Restore Draft… for a draft-only session, including when all live tabs fit; hidden with no drafts | B | ✅ | `savedDrafts.test.ts` |
 | Shared pane 1. Per-session draft / reply when switching | A | ◐ | `test/integration/composer.test.ts` covers drafts |
-| Shared pane 2. Divider drag, arrow keys, Expand / Collapse | B | ☐ | |
+| Shared pane 2. Divider drag, arrow keys, Expand / Collapse | B | ◐ | drag and arrow keys in `composer.test.ts`; Expand / Collapse ☐ |
 | Shared pane 2. Constrained: Launch details wraps paths, fits, Escape returns focus | B | ✅ | "Launch details at the constrained size…" |
-| Shared pane 3. Reply capture states before / after a reply | B | ☐ | synthetic `SavedReplyHostMessage` |
+| Shared pane 3. Reply capture states before / after a reply | B | ✅ | `replyCapture.test.ts` |
 | Shared pane 4. Raw / Respond in terminal; native keyboard input | C | — | |
 | High-contrast repeat of all of the above | B | ◐ | every ✅ row runs in high contrast |
 
@@ -72,17 +72,17 @@ simulated by viewport size, not by moving the real panel.
 | 4. Arrow-key 5% steps, Home / End clamp to 15% / 75% | B | ✅ | "steps 5% with arrow keys…" |
 | 4. Narrow / wide widths; light / dark / high-contrast themes; screenshots | B | ✅ | "toolbar, editor and Send fit" × 3 sizes × 3 themes; contrast per theme |
 | 4. Expanded More tools fit at narrow widths | B | ✅ | "expanded More tools fit the panel" |
-| 4. Rapid drag / release before the next frame / save pending during a new drag | B | ☐ | |
-| 4. Clipboard, undo / redo, Find / Replace, selection | B / C | ☐ / — | physical clipboard is C |
+| 4. Rapid drag / release before the next frame / save pending during a new drag | B | ✅ | "divider races": release before the next frame, pointercancel, stale save result during a new drag. Leaving the real window and reload survival stay C |
+| 4. Clipboard, undo / redo, Find / Replace, selection | B / C | ◐ / — | undo / redo and Find / Replace ✅ ("editor keys"); physical clipboard is C. Escape does not close Find (see Known gaps) |
 | 5. Native skill / @file expansion and Claude queue display | C | — | |
 | 5. Preview does not execute HTML, fetch images or alter the draft | B | ✅ | "Preview renders Markdown inertly" (network is blocked in the harness) |
 | Native draft transfer (all bullets) | C | — | state races are unit-covered |
 | 0.11.2: discovery retries stop after six; refresh stays available | A | ◐ | unit |
 | 0.11.2: long skill names stay inside the panel; full-text search; every entry reachable | B | ✅ | "Skills / commands picker" at side and constrained sizes |
-| 0.11.2: hover / keyboard detail tooltip readable; zoom | B | ☐ | |
+| 0.11.2: hover / keyboard detail tooltip readable; zoom | B / C | ✅ / — | "picker detail tooltip" × 2 sizes × 3 themes (fits, ≤ min(420, width − 16), 4.5:1, `aria-describedby`); VS Code zoom is C |
 | /command suggestion list legible and inside the panel per theme | B | ✅ | "/command suggestions" × 3 themes |
 | Tab accepts a suggestion, keeps editor focus, does not submit | B | ✅ | same |
-| Theme change while suggestions are open; Shift+Tab outdent; undo / redo of acceptance | B | ☐ | |
+| Theme change while suggestions are open; Shift+Tab outdent; undo / redo of acceptance | B | ✅ | "suggestions stay legible… across a live theme change", "Tab / Shift+Tab indent and outdent…", "Escape then Tab moves focus out…", "undo and redo step over an accepted suggestion" |
 | Advisory underlines; stale validation results not applied | A + B | ◐ | unit |
 | Shortcut customization via VS Code | C | — | |
 
@@ -115,7 +115,13 @@ callback renewal beyond 65 seconds, remote-host no-op and the env-scrub
 diagnostics. Toggle and stage-dedup logic is tier A and unit-covered; the rest
 stays tier C.
 
+## Known gaps found by automation
+
+- Escape does not close the composer's Find / Replace panel: the editor keymap
+  leaves out CodeMirror's search keymap and no VS Code keybinding covers it. The
+  close button works. The test uses the button and is marked where to tighten.
+
 ## Next candidates, by time saved
 
-1. Remaining composer tier B rows: rapid-drag races, detail tooltip, theme change with suggestions open.
-2. Remaining bottom-bar tier B rows: keyboard tab / menu navigation, × on filtered resume rows.
+1. Shared pane Expand / Collapse (bottom-bar shared pane 2).
+2. Selection handling in the composer (tier B; the clipboard itself stays C).

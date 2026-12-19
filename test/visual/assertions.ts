@@ -90,3 +90,45 @@ export async function lowContrastControls(
     return out;
   }, { min: minimum, selector: scope });
 }
+
+/**
+ * WCAG non-text contrast (1.4.11) of a graphic marker's colour against its
+ * effective background. `property` is the computed style that paints the marker.
+ */
+export async function markerContrast(
+  page: Page,
+  selector: string,
+  property: "backgroundColor" | "borderTopColor"
+): Promise<readonly number[]> {
+  return page.evaluate(({ selector, property }) => {
+    type Rgba = [number, number, number, number];
+    const parse = (value: string): Rgba => {
+      const m = value.match(/rgba?\(([^)]+)\)/);
+      if (!m || !m[1]) return [0, 0, 0, 0];
+      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+      return [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, p[3] ?? 1];
+    };
+    const over = (top: Rgba, bottom: Rgba): Rgba => {
+      const a = top[3] + bottom[3] * (1 - top[3]);
+      if (a === 0) return [0, 0, 0, 0];
+      const c = (i: number) => (top[i]! * top[3] + bottom[i]! * bottom[3] * (1 - top[3])) / a;
+      return [c(0), c(1), c(2), a];
+    };
+    const luminance = ([r, g, b]: Rgba) => {
+      const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    return Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .filter((el) => el.checkVisibility())
+      .map((el) => {
+        const layers: Rgba[] = [];
+        for (let node = el.parentElement; node; node = node.parentElement) {
+          layers.push(parse(getComputedStyle(node).backgroundColor));
+        }
+        const bg = layers.reverse().reduce<Rgba>((acc, layer) => over(layer, acc), [255, 255, 255, 1]);
+        const fg = over(parse(getComputedStyle(el)[property]), bg);
+        const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a) as [number, number];
+        return (hi + 0.05) / (lo + 0.05);
+      });
+  }, { selector, property });
+}

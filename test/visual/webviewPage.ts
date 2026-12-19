@@ -118,3 +118,14 @@ export async function openWebview(
     }
   };
 }
+
+/** Switches theme in place the way VS Code does on a live theme change. */
+export async function applyTheme(page: Page, theme: ThemePreset): Promise<void> {
+  const style = Object.entries(theme.variables).map(([name, value]) => `${name}: ${value};`).join(" ");
+  await page.evaluate(({ style, bodyClass }) => {
+    document.documentElement.setAttribute("style", style);
+    document.body.className = bodyClass;
+    document.body.dataset.vscodeThemeKind = bodyClass;
+  }, { style, bodyClass: theme.bodyClass });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}

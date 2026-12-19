@@ -4,8 +4,8 @@ import type { HostMessage, WebviewMessage } from "../../src/panel/protocol";
 import { box, horizontalOverflow, inside, lowContrastControls } from "./assertions";
 import { CATALOG, composerSession, composerTarget, documentId, openComposer } from "./composerFixtures";
 import { hydrate } from "./fixtures";
-import { DARK, THEMES } from "./themes";
-import { assertBundleBuilt, openWebview, type ViewportName, type WebviewHarness } from "./webviewPage";
+import { DARK, HIGH_CONTRAST, LIGHT, THEMES } from "./themes";
+import { applyTheme, assertBundleBuilt, openWebview, type ViewportName, type WebviewHarness } from "./webviewPage";
 
 /**
  * Automates renderer-level steps of docs/manual-verification/prompt-composer.md
@@ -136,6 +136,160 @@ describe("visual: prompt composer", function () {
     });
   });
 
+  describe("divider races", () => {
+    const frames = (h: WebviewHarness) =>
+      h.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const valueNow = async (h: WebviewHarness) => Number(await h.page.locator(".composer-divider").getAttribute("aria-valuenow"));
+    /** Dispatches a pointer sequence synchronously, i.e. all inside one frame. */
+    const burst = (h: WebviewHarness, steps: readonly { type: string; dy: number }[]) =>
+      h.page.evaluate((steps) => {
+        const divider = document.querySelector<HTMLElement>(".composer-divider")!;
+        const b = divider.getBoundingClientRect();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        for (const step of steps) {
+          divider.dispatchEvent(new PointerEvent(step.type, {
+            bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
+            button: step.type === "pointermove" ? -1 : 0, buttons: step.type === "pointerup" || step.type === "pointercancel" ? 0 : 1,
+            clientX: x, clientY: y + step.dy
+          }));
+        }
+      }, steps);
+    const pxPerPercent = async (h: WebviewHarness) =>
+      h.page.evaluate(() => (document.querySelector(".composer-divider")!.parentElement!.getBoundingClientRect().height) / 100);
+
+    it("release before the next frame still applies the last move and saves exactly that split", async () => {
+      await withComposer("bottom", "", async (h) => {
+        const unit = await pxPerPercent(h);
+        const before = ofType(await h.sent(), "composerLayoutChanged").length;
+        await burst(h, [
+          { type: "pointerdown", dy: 0 },
+          { type: "pointermove", dy: -5 * unit },
+          { type: "pointermove", dy: -12 * unit },
+          { type: "pointerup", dy: -12 * unit }
+        ]);
+        await frames(h);
+        const saves = ofType(await h.sent(), "composerLayoutChanged").slice(before);
+        assert.equal(saves.length, 1, `expected one save, got ${saves.length}`);
+        assert.ok(Math.abs(saves[0]!.splitRatio - 0.62) < 0.02, `saved ${saves[0]!.splitRatio}, expected ~0.62`);
+        assert.ok(Math.abs(await valueNow(h) - 62) <= 2, `divider shows ${await valueNow(h)}, expected ~62`);
+      });
+    });
+
+    it("pointercancel ends the drag with one save; later moves do nothing", async () => {
+      await withComposer("bottom", "", async (h) => {
+        const unit = await pxPerPercent(h);
+        const before = ofType(await h.sent(), "composerLayoutChanged").length;
+        await burst(h, [{ type: "pointerdown", dy: 0 }, { type: "pointermove", dy: -10 * unit }]);
+        await frames(h);
+        await burst(h, [{ type: "pointercancel", dy: -10 * unit }]);
+        const settled = await valueNow(h);
+        await burst(h, [{ type: "pointermove", dy: -20 * unit }]);
+        await frames(h);
+        assert.equal(await valueNow(h), settled, "divider moved after pointercancel");
+        assert.equal(ofType(await h.sent(), "composerLayoutChanged").slice(before).length, 1);
+      });
+    });
+
+    it("a stale save result during a new drag never snaps the divider back", async () => {
+      await withComposer("bottom", "", async (h) => {
+        const unit = await pxPerPercent(h);
+        const doc = await documentId(h);
+        const before = ofType(await h.sent(), "composerLayoutChanged").length;
+        await burst(h, [{ type: "pointerdown", dy: 0 }, { type: "pointermove", dy: -10 * unit }, { type: "pointerup", dy: -10 * unit }]);
+        await frames(h);
+        const first = ofType(await h.sent(), "composerLayoutChanged")[before]!;
+
+        // Second drag starts while the first save is still pending; then the first result arrives.
+        await burst(h, [{ type: "pointerdown", dy: 0 }, { type: "pointermove", dy: 8 * unit }]);
+        await frames(h);
+        const midDrag = await valueNow(h);
+        await h.post({ type: "composerLayoutStatus", documentId: doc, requestId: first.requestId,
+          layout: { splitRatio: first.splitRatio }, status: "saved" } as HostMessage);
+        assert.equal(await valueNow(h), midDrag, "stale save result moved the divider mid-drag");
+
+        await burst(h, [{ type: "pointerup", dy: 8 * unit }]);
+        await frames(h);
+        const saves = ofType(await h.sent(), "composerLayoutChanged").slice(before);
+        assert.equal(saves.length, 2);
+        const second = saves[1]!;
+        // A late duplicate of the first result is ignored; the second result confirms the final split.
+        await h.post({ type: "composerLayoutStatus", documentId: doc, requestId: first.requestId,
+          layout: { splitRatio: first.splitRatio }, status: "saved" } as HostMessage);
+        await h.post({ type: "composerLayoutStatus", documentId: doc, requestId: second.requestId,
+          layout: { splitRatio: second.splitRatio }, status: "saved" } as HostMessage);
+        assert.equal(await valueNow(h), Math.round(second.splitRatio * 100), "final split is not the last drag");
+        assert.notEqual(Math.round(second.splitRatio * 100), Math.round(first.splitRatio * 100));
+      });
+    });
+  });
+
+  describe("editor keys", () => {
+    it("Tab / Shift+Tab indent and outdent when no suggestion is open", async () => {
+      await withComposer("bottom", "item", async (h) => {
+        await h.page.click(".composer-pane .cm-content");
+        await h.page.keyboard.press("Control+Home");
+        await h.page.keyboard.press("Tab");
+        const indented = await h.page.locator(".composer-pane .cm-content").textContent() ?? "";
+        assert.match(indented, /^\s+item$/, `Tab did not indent: ${JSON.stringify(indented)}`);
+        assert.ok(await h.page.evaluate(() => document.activeElement?.closest(".cm-editor") !== null), "Tab left the editor");
+        await h.page.keyboard.press("Shift+Tab");
+        assert.equal(await h.page.locator(".composer-pane .cm-content").textContent(), "item", "Shift+Tab did not outdent");
+      });
+    });
+
+    it("Escape then Tab moves focus out of the editor without inserting a tab", async () => {
+      await withComposer("bottom", "item", async (h) => {
+        await h.page.click(".composer-pane .cm-content");
+        await h.page.keyboard.press("Escape");
+        await h.page.keyboard.press("Tab");
+        assert.ok(await h.page.evaluate(() => document.activeElement?.closest(".cm-editor") === null), "focus stayed in the editor");
+        assert.equal(await h.page.locator(".composer-pane .cm-content").textContent(), "item");
+        assert.ok(await h.page.locator(".composer-pane").isVisible(), "Escape inside the draft must not close the pane");
+      });
+    });
+
+    // Ctrl+Z / Ctrl+Shift+Z / Ctrl+F / Ctrl+H reach the editor as host composerActions from
+    // VS Code keybindings (the editor keymap drops modifier chords), so drive them that way.
+    const action = async (h: WebviewHarness, name: "undo" | "redo" | "find" | "replace") =>
+      h.post({ type: "composerAction", documentId: await documentId(h), action: name,
+        target: composerTarget(composerSession()) } as HostMessage);
+
+    it("undo and redo step over an accepted suggestion", async () => {
+      await withComposer("bottom", "", async (h) => {
+        await h.page.click(".composer-pane .cm-content");
+        await h.page.keyboard.type("/rev");
+        await h.page.locator(".cm-tooltip-autocomplete").waitFor();
+        await h.page.keyboard.press("Tab");
+        const content = h.page.locator(".composer-pane .cm-content");
+        const accepted = await content.textContent() ?? "";
+        assert.match(accepted, /^\/review\b/);
+        await action(h, "undo");
+        assert.equal(await content.textContent(), "/rev", "undo did not restore the typed prefix");
+        await action(h, "redo");
+        assert.equal(await content.textContent(), accepted, "redo did not reapply the suggestion");
+        assert.equal(ofType(await h.sent(), "composerSubmit").length, 0);
+      });
+    });
+
+    it("Find and Replace open inside the composer, fit, and closing returns to the draft", async () => {
+      await withComposer("constrained", "alpha beta alpha", async (h) => {
+        await action(h, "find");
+        const panel = h.page.locator(".composer-pane .cm-search");
+        await panel.waitFor();
+        assert.ok(await h.page.evaluate(() => document.activeElement?.closest(".cm-search") !== null), "find field not focused");
+        await action(h, "replace");
+        inside("constrained", await box(h.page, ".composer-pane .cm-search"), "find / replace panel");
+        assert.deepEqual(await horizontalOverflow(h.page, ".composer-pane .cm-search *"), []);
+        await h.screenshot("composer-find-replace-dark-constrained");
+        // Escape does not close this panel today (no search keymap in the editor); tracked separately.
+        await panel.locator("button[name=close]").click();
+        assert.ok(await panel.isHidden(), "close did not dismiss find");
+        assert.ok(await h.page.evaluate(() => document.activeElement?.closest(".cm-content") !== null), "focus did not return to the draft");
+        assert.equal(await h.page.locator(".composer-pane .cm-content").textContent(), "alpha beta alpha");
+      });
+    });
+  });
+
   describe("send semantics", () => {
     it("Enter inserts a newline and never submits", async () => {
       await withComposer("bottom", "first line", async (h) => {
@@ -196,6 +350,66 @@ describe("visual: prompt composer", function () {
           assert.equal(ofType(await h.sent(), "composerSubmit").length, 0, "selecting a suggestion must not submit");
         }, theme);
       });
+    }
+  });
+
+  it("suggestions stay legible and usable across a live theme change", async () => {
+    await withComposer("side", "", async (h) => {
+      await h.page.click(".composer-pane .cm-content");
+      await h.page.keyboard.type("/rev");
+      const list = h.page.locator(".cm-tooltip-autocomplete");
+      await list.waitFor();
+      for (const theme of [LIGHT, HIGH_CONTRAST, DARK]) {
+        await applyTheme(h.page, theme);
+        assert.ok(await list.isVisible(), `suggestions closed on switch to ${theme.name}`);
+        assert.deepEqual(await lowContrastControls(h.page, 4.5, ".cm-tooltip-autocomplete li"), [], `${theme.name} contrast`);
+        inside("side", await box(h.page, ".cm-tooltip-autocomplete"), `suggestion list in ${theme.name}`);
+        await h.screenshot(`composer-suggest-live-${theme.name}`);
+      }
+      await h.page.keyboard.press("Tab");
+      assert.match(await h.page.locator(".composer-pane .cm-content").textContent() ?? "", /^\/review\b/);
+    });
+  });
+
+  describe("picker detail tooltip", () => {
+    for (const viewport of ["side", "constrained"] as const) {
+      for (const theme of THEMES) {
+        it(`${theme.name} / ${viewport}: hover and keyboard focus show a readable detail that fits`, async () => {
+          await withComposer(viewport, "", async (h) => {
+            await h.page.click("[data-composer=commands]");
+            const picker = h.page.locator(".composer-picker:not([hidden])").first();
+            await picker.waitFor();
+            const longest = [...CATALOG].sort((a, b) => b.invocation.length - a.invocation.length)[0]!.invocation;
+            const row = picker.locator(`[data-invocation="${longest}"]`);
+            const detail = picker.locator("li", { has: h.page.locator(`[data-invocation="${longest}"]`) })
+              .locator(".composer-command-detail");
+
+            await row.hover();
+            await detail.waitFor();
+            const width = await h.page.evaluate(() => Math.min(420, innerWidth - 16));
+            const b = await detail.boundingBox();
+            assert.ok(b !== null);
+            inside(viewport, b, "command detail");
+            assert.ok(b.width <= width + 1, `detail is ${b.width}px, max ${width}`);
+            assert.equal(await row.getAttribute("aria-describedby"), await detail.getAttribute("id"));
+            assert.match(await detail.textContent() ?? "", new RegExp(longest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+            assert.deepEqual(await lowContrastControls(h.page, 4.5, ".composer-command-detail"), []);
+            await h.screenshot(`composer-detail-${theme.name}-${viewport}`);
+
+            // Keyboard: focus alone (no hover) shows the detail for that row.
+            await h.page.mouse.move(0, 0);
+            const first = picker.locator("[data-invocation]").first();
+            await first.focus();
+            const firstId = await first.getAttribute("data-invocation");
+            const firstDetail = picker.locator("li", { has: h.page.locator(`[data-invocation="${firstId}"]`) })
+              .locator(".composer-command-detail");
+            assert.ok(await firstDetail.isVisible(), "detail not shown on keyboard focus");
+            const fb = await firstDetail.boundingBox();
+            assert.ok(fb !== null);
+            inside(viewport, fb, "command detail (focus)");
+          }, theme);
+        });
+      }
     }
   });
 
