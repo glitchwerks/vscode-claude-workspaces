@@ -83,17 +83,25 @@ simulated by viewport size, not by moving the real panel.
 
 ## 215-companion.md (Reply Capture)
 
-| Case | Tier | Status |
-| --- | --- | --- |
-| C01 heading and full reply rendered | B | ☐ |
-| C02–C08 copy values | A | ✅ unit (injected clipboard) |
-| C02–C08, C16 physical clipboard read-back | C | — |
-| C05, C09, C10 labels / no path button on URLs / per-target actions | B | ☐ |
-| C11 Raw toggle with native questions and permissions | C | — |
-| C12 manual import messages | B | ☐ |
-| C13 unavailable notice | B | ☐ |
-| C14 stale-session rejection | A | ◐ (unit) |
-| C15 links open intact; HTML renders inert | A + B | ☐ |
+Replies are built with the production `SavedReplyController`, so the rendered
+nodes and copy targets match what the host sends.
+
+| Case | Tier | Status | Automated by |
+| --- | --- | --- | --- |
+| C01 heading and full reply rendered as Markdown | B | ✅ | `replyCapture.test.ts` — "C01" |
+| C02–C08 copy values | A | ✅ | unit (injected clipboard) |
+| C02–C08, C16 physical clipboard read-back | C | — | |
+| C03 wide command: panel layout, and display wrapping adds nothing to Copy | B | ✅ | "reply, toolbar and copy buttons fit" × 3 sizes × 3 themes; "C03: wrapping…" |
+| C05 "Code in reply"; no "executed" label even when the reply says "I ran" | B | ✅ | "C05 / C09" |
+| C08 Review opens the exact candidate; Copy sends the edit; Cancel sends nothing and restores focus | B | ✅ | "C08" |
+| C09 no path button for URLs or plain words | B | ✅ | "C05 / C09" |
+| C10 each Copy targets its own value, including repeated identical commands | B | ✅ | "C10" |
+| C11 Raw toggle with native questions and permissions | C | — | |
+| C12 import title "unverified"; empty / oversize keep the previous reply | B | ✅ | "C12" |
+| C13 unavailable notice; Raw and manual import stay usable | B | ✅ | "C13" |
+| C14 stale-copy message; a switched-away session never shows another session's reply | A + B | ✅ | "C14" plus unit |
+| C15 links open with query and fragment intact; HTML-like text renders inertly | B | ✅ | "C15" |
+| C17 keyboard and command access | — | — | blocked on #289 |
 
 ## waiting-session-notifications.md
 
@@ -104,6 +112,6 @@ stays tier C.
 
 ## Next candidates, by time saved
 
-1. Reply Capture rendering (C01, C05, C09, C10, C12, C13) — tier B, synthetic saved-reply messages.
-2. Saved drafts paging and Restore / Forget (prompt-composer 3) — tier A in `test/integration`.
-3. Remaining composer tier B rows: rapid-drag races, detail tooltip, theme change with suggestions open.
+1. Saved drafts paging and Restore / Forget (prompt-composer 3) — tier A in `test/integration`.
+2. Remaining composer tier B rows: rapid-drag races, detail tooltip, theme change with suggestions open.
+3. Remaining bottom-bar tier B rows: keyboard tab / menu navigation, × on filtered resume rows, Restore Draft.
