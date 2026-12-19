@@ -73,7 +73,7 @@ simulated by viewport size, not by moving the real panel.
 | 4. Narrow / wide widths; light / dark / high-contrast themes; screenshots | B | ✅ | "toolbar, editor and Send fit" × 3 sizes × 3 themes; contrast per theme |
 | 4. Expanded More tools fit at narrow widths | B | ✅ | "expanded More tools fit the panel" |
 | 4. Rapid drag / release before the next frame / save pending during a new drag | B | ✅ | "divider races": release before the next frame, pointercancel, stale save result during a new drag. Leaving the real window and reload survival stay C |
-| 4. Clipboard, undo / redo, Find / Replace, selection | B / C | ◐ / — | undo / redo and Find / Replace ✅ ("editor keys"); physical clipboard is C. Escape does not close Find (see Known gaps) |
+| 4. Clipboard, undo / redo, Find / Replace, selection | B / C | ◐ / — | undo / redo and Find / Replace ✅ ("editor keys"); physical clipboard is C. Escape closes Find and keeps the prompt pane open |
 | 5. Native skill / @file expansion and Claude queue display | C | — | |
 | 5. Preview does not execute HTML, fetch images or alter the draft | B | ✅ | "Preview renders Markdown inertly" (network is blocked in the harness) |
 | Native draft transfer (all bullets) | C | — | state races are unit-covered |
@@ -114,12 +114,6 @@ Native by design: Windows toasts, two-window click-through, focus / minimize,
 callback renewal beyond 65 seconds, remote-host no-op and the env-scrub
 diagnostics. Toggle and stage-dedup logic is tier A and unit-covered; the rest
 stays tier C.
-
-## Known gaps found by automation
-
-- Escape does not close the composer's Find / Replace panel: the editor keymap
-  leaves out CodeMirror's search keymap and no VS Code keybinding covers it. The
-  close button works. The test uses the button and is marked where to tighten.
 
 ## Next candidates, by time saved
 

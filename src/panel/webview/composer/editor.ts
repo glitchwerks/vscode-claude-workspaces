@@ -1,13 +1,20 @@
 import { EditorState, Prec, type Transaction } from "@codemirror/state";
 import { EditorView, keymap, drawSelection, type KeyBinding } from "@codemirror/view";
 import { defaultKeymap, history, undo, redo, isolateHistory, indentWithTab } from "@codemirror/commands";
-import { search, openSearchPanel } from "@codemirror/search";
+import { search, openSearchPanel, closeSearchPanel } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { isDraftState, type DraftState } from "../../../composer/composerTypes";
 import { composerReferenceContext, composerReferenceExtensions, type ComposerReferenceContext } from "./referenceDecorations";
 import { autocompletion, completionKeymap, completionStatus, closeCompletion, startCompletion, acceptCompletion } from "@codemirror/autocomplete";
 import { createComposerCompletionSource } from "./completion";
 import { parseComposerReferences } from "./references";
+
+/**
+ * Escape closes Find / Replace. Only this binding comes from `searchKeymap`: its Mod- chords
+ * arrive as VS Code keybindings. It handles Escape only while the panel is open, so Escape in
+ * the draft otherwise keeps releasing Tab, and a handled Escape never reaches the app pane handler.
+ */
+export const closeSearchKey:KeyBinding={key:"Escape",run:closeSearchPanel,scope:"editor search-panel",stopPropagation:true};
 
 /** Modified keys/chords belong to the customizable native command registry. */
 export const composerEditorKeymap:readonly KeyBinding[]=defaultKeymap.filter(binding=>
@@ -69,7 +76,7 @@ export function createComposerEditor(options:ComposerEditorOptions):ComposerEdit
   let hydrating=false;
   let context:ComposerReferenceContext={commands:undefined,files:[]};
   const completionKeys=completionKeymap.filter(binding=>["Escape","ArrowDown","ArrowUp","PageDown","PageUp","Enter"].includes(binding.key??"")).map(binding=>({...binding,stopPropagation:true}));
-  const extensions=[history(),markdown(),drawSelection(),search({top:true}),keymap.of([...completionKeys,{...indentWithTab,stopPropagation:true},...composerEditorKeymap]),EditorView.lineWrapping,composerReferenceExtensions,
+  const extensions=[history(),markdown(),drawSelection(),search({top:true}),keymap.of([...completionKeys,closeSearchKey,{...indentWithTab,stopPropagation:true},...composerEditorKeymap]),EditorView.lineWrapping,composerReferenceExtensions,
     autocompletion({override:[createComposerCompletionSource(()=>context.commands)],defaultKeymap:false,activateOnTyping:true,interactionDelay:0}),
     EditorView.contentAttributes.of({"aria-label":"Prompt draft","spellcheck":"false"}),
     Prec.highest(EditorView.domEventHandlers({keydown(event,view){
