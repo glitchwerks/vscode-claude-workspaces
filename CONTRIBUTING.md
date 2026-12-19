@@ -43,6 +43,19 @@ webview, or session lifecycle behavior:
 npm run test:integration
 ```
 
+Run the webview visual suite when a change affects webview layout, styling or
+interaction:
+
+```bash
+npm run test:visual
+```
+
+It drives the built webview bundle in Chromium with synthetic host messages and
+writes screenshots to `test-results/visual/`. Install Chromium once with
+`npx playwright install chromium`. See
+[the automation triage](https://github.com/glitchwerks/vscode-claude-workspaces/blob/prerelease/0.15.x/docs/manual-verification/AUTOMATION.md)
+for which manual checks it replaces.
+
 Integration tests download a compatible VS Code test instance on first use.
 Use `npm test` to run both unit and integration tests. Use
 `npm run build:production` to verify a production bundle when changing build or

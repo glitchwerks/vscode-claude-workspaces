@@ -67,6 +67,12 @@ jobs:
         run: npm run test:unit
       - name: Build production package
         run: npm run build:production
+      - name: Install Chromium for webview visual tests
+        if: matrix.os == 'ubuntu-latest'
+        run: npx playwright install --with-deps chromium
+      - name: Run webview visual tests
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run test:visual
 
   extension-host-integration:
     name: Extension Host Integration (Windows)

@@ -14,6 +14,7 @@ Development package for the registered 0.15.x line; **not published** (#311).
 ### Fixed
 
 - Keep the last Claude reply captured across `/clear` regardless of internal update order, so the reply panel no longer drops the session after a clear (#298).
+- Close the Prompt Editor's Find / Replace panel with Escape. Focus returns to the draft and the Prompt Editor stays open.
 
 ## [0.14.0] - 2026-12-13
 
